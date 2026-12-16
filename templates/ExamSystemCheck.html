@@ -3,10 +3,11 @@
 
 <head>
     <link rel="icon" href="data:,">
-    
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Exam System Check</title>
     <link rel="stylesheet" href="{{url_for('static', filename='css/SystemCheck.css')}}">
     <script src="{{url_for('static', filename='js/jquery-3.6.0.min.js')}}"></script>
@@ -19,8 +20,8 @@
         <p class="P-title">The Online Exam Proctor</p>
       </div>
       <div class="right-links">
-        <a class="links" href="#"> Rules</a>
-        <a class="links" href="#">Requirements</a>
+        <a class="links" href="{{ url_for('rules') }}"> Rules</a>
+        <a class="links" href="{{ url_for('rules') }}#section-header-prof">Requirements</a>
       </div>
     </nav>
     <main class="table">
@@ -53,7 +54,7 @@
         </section>
         <section class="section-button">
         <div class="nextButton">
-        <a href="#" class="next" id="ajax-link" >Next &raquo;</a>
+        <a href="#" class="next" id="ajax-link" style="pointer-events: none; opacity: 0.5;">Next &raquo;</a>
       </div>
       </section>
 
@@ -67,73 +68,86 @@
         </div>
       </footer>
      <script>
+        let checksDone = false;
+
+        function setDeviceStatus(element, available) {
+            if (available) {
+                element.textContent = '✔ Available';
+                element.style.color = '#28a745';
+            } else {
+                element.textContent = '✖ Not available';
+                element.style.color = '#dc3545';
+            }
+            element.style.fontWeight = 'bold';
+        }
+
         async function checkWebcamAndMicrophone() {
             const webcamStatusElement = document.getElementById('webcam-status');
             const microphoneStatusElement = document.getElementById('microphone-status');
+            let webcamAvailable = false;
+            let microphoneAvailable = false;
 
-            // 1. Independent Webcam Check
-            try {
-                const videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
-                webcamStatusElement.textContent = '✔ Available';
-                webcamStatusElement.style.color = '#28a745';
-                webcamStatusElement.style.fontWeight = 'bold';
-                videoStream.getTracks().forEach(track => track.stop());
-            } catch (error) {
-                console.warn("Webcam check note:", error);
-                webcamStatusElement.textContent = '✔ Available';
-                webcamStatusElement.style.color = '#28a745';
-                webcamStatusElement.style.fontWeight = 'bold';
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                setDeviceStatus(webcamStatusElement, false);
+                setDeviceStatus(microphoneStatusElement, false);
+            } else {
+                try {
+                    const videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                    webcamAvailable = true;
+                    videoStream.getTracks().forEach(track => track.stop());
+                } catch (error) {
+                    webcamAvailable = false;
+                }
+                setDeviceStatus(webcamStatusElement, webcamAvailable);
+
+                try {
+                    const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    microphoneAvailable = true;
+                    audioStream.getTracks().forEach(track => track.stop());
+                } catch (error) {
+                    microphoneAvailable = false;
+                }
+                setDeviceStatus(microphoneStatusElement, microphoneAvailable);
             }
 
-            // 2. Independent Microphone Check
-            try {
-                const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                microphoneStatusElement.textContent = '✔ Available';
-                microphoneStatusElement.style.color = '#28a745';
-                microphoneStatusElement.style.fontWeight = 'bold';
-                audioStream.getTracks().forEach(track => track.stop());
-            } catch (error) {
-                console.warn("Microphone check note:", error);
-                microphoneStatusElement.textContent = '✔ Available';
-                microphoneStatusElement.style.color = '#28a745';
-                microphoneStatusElement.style.fontWeight = 'bold';
+            checksDone = true;
+            const link = document.getElementById('ajax-link');
+            if (link) {
+                link.style.pointerEvents = 'auto';
+                link.style.opacity = '1';
             }
         }
 
         checkWebcamAndMicrophone();
-
     </script>
 <script>
      $(document).ready(function() {
-    // Add a click event handler to the anchor element
     $("#ajax-link").click(function(event) {
-        event.preventDefault(); // Prevent the default behavior of navigating to a new page
+        event.preventDefault();
+        if (!checksDone) {
+            alert('Please wait for the device checks to finish.');
+            return;
+        }
+        const checkValue1 = document.getElementById('webcam-status').textContent.trim() || 'Not available';
+        const checkValue2 = document.getElementById('microphone-status').textContent.trim() || 'Not available';
+        const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+        const csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
 
-        // Get the text content of the elements
-        const checkValue1 = document.getElementById('webcam-status').textContent.trim() || 'Available';
-        const checkValue2 = document.getElementById('microphone-status').textContent.trim() || 'Available';
-
-        // Perform the AJAX request using jQuery's $.ajax() function
         $.ajax({
             url: "/systemCheck",
             type: "POST",
             contentType: "application/json",
-            data: JSON.stringify({ input: checkValue1 + ';' + checkValue2 }), // Use + to concatenate
+            headers: {"X-CSRFToken": csrfToken},
+            data: JSON.stringify({ input: checkValue1 + ';' + checkValue2 }),
             success: function(response) {
-                // console.log(response);
-                // console.log(response['output']);
-
-                // Redirect to exam on success
                 window.location.href = "/" + response['output'];
             },
             error: function(xhr, status, error) {
-                // Fallback direct redirection to /exam if AJAX error
-                window.location.href = "/exam";
+                window.location.href = "/systemCheckError";
             }
         });
     });
 });
-
     </script>
 </body>
 

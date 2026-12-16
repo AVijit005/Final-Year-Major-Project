@@ -66,6 +66,13 @@
 
 		<!-- MAIN -->
 		<main>
+			{% with messages = get_flashed_messages() %}
+				{% if messages %}
+				<div style="padding: 10px 20px; margin: 10px 0; background: #ffdddd; color: #d8000c; border: 1px solid #d8000c; border-radius: 6px; font-size: 14px;">
+				{% for message in messages %}<strong>Notice:</strong> {{ message }}<br>{% endfor %}
+				</div>
+				{% endif %}
+			{% endwith %}
 			<div class="head-title">
 				<div class="left">
 					<h1>Dashboard</h1>

@@ -18,8 +18,8 @@
         <p class="P-title">The Online Exam Proctor</p>
       </div>
       <div class="right-links">
-        <a class="links" href="#"> Rules</a>
-        <a class="links" href="#">Requirements</a>
+        <a class="links" href="{{ url_for('rules') }}"> Rules</a>
+        <a class="links" href="{{ url_for('rules') }}#section-header-prof">Requirements</a>
       </div>
     </nav>
     <div class="container">
@@ -40,15 +40,7 @@
                 </div>
             {% endif %}
         {% endwith %}
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}
-                <div style="padding: 10px 20px; margin: 10px 20px; background: #ffdddd; color: #d8000c; border: 1px solid #d8000c; border-radius: 6px; font-size: 14px; text-align: center;">
-                {% for message in messages %}
-                    <strong>Warning:</strong> {{ message }}<br>
-                {% endfor %}
-                </div>
-            {% endif %}
-        {% endwith %}
+
         <section class="table__body">
                 <div>
                    <img src="{{ url_for('video_capture') }}" width="100%" class="host-img">
@@ -57,7 +49,10 @@
         <section class="section-button">
             <p class="table__text">Make ensure that your face is properly positioned within the green rectangle box before capturing the photograph. </p>
             <div class="nextButton">
-                <a href="{{ url_for('saveFaceInput') }}" class="next">Save Image</a>
+                <form action="{{ url_for('saveFaceInput') }}" method="POST" style="margin:0;">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="next" style="border:none;cursor:pointer;">Save Image</button>
+                </form>
             </div>
         </section>
     </main>

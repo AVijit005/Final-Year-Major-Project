@@ -88,6 +88,11 @@ section.active .show-modal {
   z-index: 1;
 }
 
+section.active .overlay {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .modal-box {
   z-index: 3;
   display: flex;

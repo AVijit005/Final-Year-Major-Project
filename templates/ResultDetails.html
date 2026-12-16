@@ -65,6 +65,13 @@
 
 		<!-- MAIN -->
 		<main>
+			{% with messages = get_flashed_messages() %}
+				{% if messages %}
+				<div style="padding: 10px 20px; margin: 10px 0; background: #ffdddd; color: #d8000c; border: 1px solid #d8000c; border-radius: 6px; font-size: 14px;">
+				{% for message in messages %}<strong>Notice:</strong> {{ message }}<br>{% endfor %}
+				</div>
+				{% endif %}
+			{% endwith %}
 			<div class="head-title">
 				<div class="left">
 					<h1>Dashboard</h1>
@@ -129,7 +136,7 @@
 										{% set VideoInfo = violation['Link'] ~ ';' ~ (resultDetials['Result'][0]['Id'] if resultDetials['Result'] else '0') %}
 										<a class="btn btn-sm btn-primary text-white" href="{{ url_for('adminResultDetailsVideo', videoInfo=VideoInfo) }}">Watch Video</a>
 									{% elif violation['Link'] and violation['Link'].endswith('.wav') %}
-										<a class="btn btn-sm btn-info text-white" href="javascript:void(0)" onclick="playAudio('{{ violation['Link'] }}')">Listen Audio</a>
+										<a class="btn btn-sm btn-info text-white" href="javascript:void(0)" data-audio-link="{{ violation['Link'] }}" onclick="playAudio(this.dataset.audioLink)">Listen Audio</a>
 									{% else %}
 										<span class="text-muted">No media</span>
 									{% endif %}
@@ -189,7 +196,10 @@
 
 		function playAudio(parameter) {
 			if (!audioElem || !section) return;
-			var filepath = "{{ url_for('static', filename='OutputAudios/') }}" + parameter;
+			var rawName = String(parameter || '');
+			var slashIndex = Math.max(rawName.lastIndexOf('/'), rawName.lastIndexOf('\\'));
+			var safeName = slashIndex >= 0 ? rawName.slice(slashIndex + 1) : rawName;
+			var filepath = "{{ url_for('static', filename='OutputAudios/') }}" + encodeURIComponent(safeName);
 			audioElem.src = filepath;
 			audioElem.load();
 			section.classList.add("active");

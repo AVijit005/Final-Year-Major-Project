@@ -50,6 +50,7 @@ section.active .show-modal {
 .overlay1 { position: fixed; top: 0; left: 0; height: 100%; width: 100%; background: rgba(0, 0, 0, 0.5); opacity: 0; pointer-events: none; transition: opacity 0.3s ease; z-index: 3001; }
 .sec1.active .overlay1 { opacity: 1; pointer-events: auto; }
 .modal-box {
+  z-index: 3002;
   display: flex;
   flex-direction: column;
   align-items: center;

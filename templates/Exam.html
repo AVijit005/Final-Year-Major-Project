@@ -2,9 +2,10 @@
 <html lang="en-us">
     <head>
     <link rel="icon" href="data:,">
-    
+
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, shrink-to-fit=no">
+        <meta name="csrf-token" content="{{ csrf_token() }}">
         <link rel="stylesheet" href="{{url_for('static', filename='css/bootstrap.min.css')}}">
         <link rel="stylesheet" href="{{url_for('static', filename='css/quiz.css')}}">
          <script src="{{url_for('static', filename='js/jquery-3.6.0.min.js')}}"></script>
@@ -15,7 +16,7 @@
         <nav class="navbar navbar-expand-md" >
             <span class="text">The Online Exam Proctor</span>
 
-            <span class="ml-auto" id="timer"></span>
+            <span class="ms-auto" id="timer"></span>
         </nav>
     </header>
     <main>
@@ -23,7 +24,6 @@
         <br>
         <br>
         <div class="container">
-            <a class="btn btn-outline-info rounded" style="display: none;" id = "navhighscorelink" >High Scores</a>
             <div class="card mt-5" >
                 <div class="card-body">
                     <h2 class="card-title mb-4 text-center" id="title" style="color: #5f9ea0;">Exam Test</h2>
@@ -36,7 +36,7 @@
                             <div id="mainContent">
 
                                 <h5 class="text-center">
-                                    Answer the following questions within the time limit. Keep in mind that incorrect answers will penalize your time by 10 seconds!
+                                    Answer the following questions within the time limit. Your answers are graded securely on submission.
                                 </h5>
 
                                 <div class="text-center">
@@ -53,6 +53,7 @@
 
                     <div id="answer">
                          <hr class="line">
+                         <p id="answerMsg" class="text-center font-weight-bold" style="display: none;"></p>
                     </div>
 
                 </div>
@@ -66,11 +67,13 @@
         </footer>
     </main>
 
-
-    <script src="{{url_for('static', filename='js/questions.js')}}"></script>
+    <script>
+        window.EXAM_CONFIG = {{ exam_config|tojson }};
+        window.questions = {{ questions|tojson }};
+    </script>
     <script src="{{url_for('static', filename='js/script.js')}}"></script>
     <script src="{{url_for('static', filename='js/bootstrap.bundle.min.js')}}"></script>
-    
+
     </body>
 
 </html>

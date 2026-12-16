@@ -20,9 +20,7 @@ if (container) {
     if (mainVideo) {
         const hideControls = () => {
             if (mainVideo.paused) return;
-            timer = setTimeout(() => {
-                container.classList.remove("show-controls");
-            }, 3000);
+            timer = setTimeout(() => container.classList.remove("show-controls"), 3000);
         };
         hideControls();
 
@@ -37,20 +35,16 @@ if (container) {
             let seconds = Math.floor(time % 60),
                 minutes = Math.floor(time / 60) % 60,
                 hours = Math.floor(time / 3600);
-
             seconds = seconds < 10 ? `0${seconds}` : seconds;
             minutes = minutes < 10 ? `0${minutes}` : minutes;
             hours = hours < 10 ? `0${hours}` : hours;
-
-            if (hours === 0 || hours === "00") {
-                return `${minutes}:${seconds}`;
-            }
+            if (hours === 0 || hours === "00") return `${minutes}:${seconds}`;
             return `${hours}:${minutes}:${seconds}`;
         };
 
         if (videoTimeline) {
             videoTimeline.addEventListener("mousemove", e => {
-                let timelineWidth = videoTimeline.clientWidth;
+                let timelineWidth = videoTimeline.clientWidth || 1;
                 let rect = videoTimeline.getBoundingClientRect();
                 let offsetX = Math.max(0, Math.min(e.clientX - rect.left, timelineWidth));
                 let percent = Math.floor((offsetX / timelineWidth) * (mainVideo.duration || 0));
@@ -60,18 +54,16 @@ if (container) {
                     progressTime.innerText = formatTime(percent);
                 }
             });
-
             videoTimeline.addEventListener("click", e => {
-                let timelineWidth = videoTimeline.clientWidth;
+                let timelineWidth = videoTimeline.clientWidth || 1;
                 let rect = videoTimeline.getBoundingClientRect();
                 let offsetX = Math.max(0, Math.min(e.clientX - rect.left, timelineWidth));
                 if (mainVideo.duration) {
                     mainVideo.currentTime = (offsetX / timelineWidth) * mainVideo.duration;
                 }
             });
-
             const draggableProgressBar = e => {
-                let timelineWidth = videoTimeline.clientWidth;
+                let timelineWidth = videoTimeline.clientWidth || 1;
                 let rect = videoTimeline.getBoundingClientRect();
                 let offsetX = Math.max(0, Math.min(e.clientX - rect.left, timelineWidth));
                 if (progressBar) progressBar.style.width = `${offsetX}px`;
@@ -80,9 +72,12 @@ if (container) {
                 }
                 if (currentVidTime) currentVidTime.innerText = formatTime(mainVideo.currentTime);
             };
-
-            videoTimeline.addEventListener("mousedown", () => videoTimeline.addEventListener("mousemove", draggableProgressBar));
-            document.addEventListener("mouseup", () => videoTimeline.removeEventListener("mousemove", draggableProgressBar));
+            videoTimeline.addEventListener("mousedown", () => {
+                videoTimeline.addEventListener("mousemove", draggableProgressBar);
+            });
+            document.addEventListener("mouseup", () => {
+                videoTimeline.removeEventListener("mousemove", draggableProgressBar);
+            });
         }
 
         mainVideo.addEventListener("timeupdate", e => {
@@ -99,6 +94,7 @@ if (container) {
         });
 
         if (volumeBtn && volumeSlider) {
+            volumeSlider.value = mainVideo.volume;
             volumeBtn.addEventListener("click", () => {
                 if (!volumeBtn.classList.contains("fa-volume-high")) {
                     mainVideo.volume = 0.5;
@@ -109,10 +105,9 @@ if (container) {
                 }
                 volumeSlider.value = mainVideo.volume;
             });
-
             volumeSlider.addEventListener("input", e => {
                 mainVideo.volume = e.target.value;
-                if (e.target.value == 0) {
+                if (Number(e.target.value) === 0) {
                     volumeBtn.classList.replace("fa-volume-high", "fa-volume-xmark");
                 } else {
                     volumeBtn.classList.replace("fa-volume-xmark", "fa-volume-high");
@@ -123,42 +118,73 @@ if (container) {
         if (speedOptions && speedBtn) {
             speedOptions.querySelectorAll("li").forEach(option => {
                 option.addEventListener("click", () => {
-                    mainVideo.playbackRate = option.dataset.speed;
+                    mainVideo.playbackRate = Number(option.dataset.speed) || 1;
                     const activeOption = speedOptions.querySelector(".active");
                     if (activeOption) activeOption.classList.remove("active");
                     option.classList.add("active");
                 });
             });
-
             document.addEventListener("click", e => {
-                if (e.target.tagName !== "SPAN" || e.target.className !== "material-symbols-rounded") {
+                if (!e.target.closest(".playback-speed")) {
                     speedOptions.classList.remove("show");
                 }
             });
-
             speedBtn.addEventListener("click", () => speedOptions.classList.toggle("show"));
         }
 
-        if (pipBtn) pipBtn.addEventListener("click", () => mainVideo.requestPictureInPicture().catch(() => {}));
+        if (pipBtn) {
+            pipBtn.addEventListener("click", () => {
+                if (typeof mainVideo.requestPictureInPicture === "function") {
+                    mainVideo.requestPictureInPicture().catch(() => {});
+                }
+            });
+        }
 
-        if (skipBackward) skipBackward.addEventListener("click", () => mainVideo.currentTime -= 5);
-        if (skipForward) skipForward.addEventListener("click", () => mainVideo.currentTime += 5);
+        if (skipBackward) {
+            skipBackward.addEventListener("click", () => {
+                mainVideo.currentTime = Math.max(0, mainVideo.currentTime - 5);
+            });
+        }
+        if (skipForward) {
+            skipForward.addEventListener("click", () => {
+                if (mainVideo.duration) {
+                    mainVideo.currentTime = Math.min(mainVideo.duration, mainVideo.currentTime + 5);
+                } else {
+                    mainVideo.currentTime += 5;
+                }
+            });
+        }
 
         if (playPauseBtn) {
             mainVideo.addEventListener("play", () => playPauseBtn.classList.replace("fa-play", "fa-pause"));
             mainVideo.addEventListener("pause", () => playPauseBtn.classList.replace("fa-pause", "fa-play"));
-            playPauseBtn.addEventListener("click", () => mainVideo.paused ? mainVideo.play().catch(() => {}) : mainVideo.pause());
+            playPauseBtn.addEventListener("click", () => {
+                if (mainVideo.paused) {
+                    mainVideo.play().catch(() => {});
+                } else {
+                    mainVideo.pause();
+                }
+            });
         }
 
         if (fullScreenBtn) {
             fullScreenBtn.addEventListener("click", () => {
-                container.classList.toggle("fullscreen");
                 if (document.fullscreenElement) {
                     fullScreenBtn.classList.replace("fa-compress", "fa-expand");
-                    return document.exitFullscreen().catch(() => {});
+                    document.exitFullscreen().catch(() => {});
+                    return;
                 }
+                if (typeof container.requestFullscreen === "function") {
+                    container.requestFullscreen().catch(() => {});
+                }
+                container.classList.add("fullscreen");
                 fullScreenBtn.classList.replace("fa-expand", "fa-compress");
-                container.requestFullscreen().catch(() => {});
+            });
+            document.addEventListener("fullscreenchange", () => {
+                if (!document.fullscreenElement) {
+                    container.classList.remove("fullscreen");
+                    fullScreenBtn.classList.replace("fa-compress", "fa-expand");
+                }
             });
         }
     }

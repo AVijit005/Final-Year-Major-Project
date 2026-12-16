@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <link rel="icon" href="data:,">
-    
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Congratulations</title>
@@ -16,22 +16,20 @@
         </div>
         <div class="links">
             <a class="links" href="{{ url_for('main') }}">Home</a>
-            <a class="links" href="{{ url_for('rules') }}">Rules</a>
             <a class="links" href="{{ url_for('logout') }}">Logout</a>
         </div>
     </nav>
 
     <section>
-      {% set result = result_status.split(';') %}
       <span class="overlay"></span>
       <div class="modal-box" >
         <img src="{{ url_for('static', filename='img/reward.png') }}" alt="Icon" width="70" height="70" />
         <h2>Congratulations</h2>
         <ul>
-          <li>Name: {{ result[0] if result|length > 0 else 'Student' }}</li>
-          <li>Test Score: {{ result[1] if result|length > 1 else '0' }}%</li>
-          <li>Exam Status: {{ result[2] if result|length > 2 else 'Pass' }}</li>
-          <li>Date: {{ result[3] if result|length > 3 else '' }}</li>
+          <li>Name: {{ result['Name'] }}</li>
+          <li>Test Score: {{ result['TotalMark'] }}%</li>
+          <li>Exam Status: {{ result['Status'] }}</li>
+          <li>Date: {{ result['Date'] }}</li>
         </ul>
         <div class="buttons">
           <button class="close-btn" style="padding: 8px 20px; background: #5f9ea0; color: #fff; border: none; border-radius: 20px; cursor: pointer;">Ok, Close</button>

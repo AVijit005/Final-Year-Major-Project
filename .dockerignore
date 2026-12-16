@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+*.pyc
+*.db
+*.mp4
+*.wav
+.env
+.tmp_evidence/
+static/OutputVideos/*.mp4
+static/OutputAudios/*.wav
+static/Profiles/*
+!static/Profiles/.gitkeep
+result.json
+violation.json

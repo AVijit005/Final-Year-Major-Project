@@ -28,3 +28,6 @@ static/Profiles/*.png
 *.tmp
 .DS_Store
 Thumbs.db
+.tmp_evidence/
+result.json
+violation.json

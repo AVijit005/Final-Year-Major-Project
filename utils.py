@@ -1,895 +1,370 @@
-import sys
-import os
-import json
-import shutil
-import math
-import random
-import time
-import datetime
-import struct
-import wave
-import threading
 import collections
-from concurrent.futures import ThreadPoolExecutor
+import datetime
+import importlib
+import math
+import os
+import re
+import shutil
+import struct
+import threading
+import time
+import uuid
+import wave
 
 import cv2
 import numpy as np
 
-# Optional imports with safe fallbacks
-try:
-    import mediapipe as mp
-except ImportError:
-    mp = None
-
-try:
-    import keyboard
-except ImportError:
-    keyboard = None
-
-try:
-    import pyautogui
-except ImportError:
-    pyautogui = None
-
-try:
-    import pygetwindow as gw
-except ImportError:
-    gw = None
-
-try:
-    from ultralytics import YOLO
-except ImportError:
-    YOLO = None
-
-try:
-    import face_recognition
-except ImportError:
-    face_recognition = None
-
-try:
-    import pyaudio
-except ImportError:
-    pyaudio = None
+import storage
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-# Ensure required directories exist on launch
-for _dir in [os.path.join(BASE_DIR, 'static', 'Profiles'), 
-             os.path.join(BASE_DIR, 'static', 'OutputVideos'), 
-             os.path.join(BASE_DIR, 'static', 'OutputAudios')]:
+for _dir in (
+    os.path.join(BASE_DIR, 'static', 'Profiles'),
+    os.path.join(BASE_DIR, 'static', 'OutputVideos'),
+    os.path.join(BASE_DIR, 'static', 'OutputAudios'),
+):
     os.makedirs(_dir, exist_ok=True)
 
-# Ensure result and violation JSON files exist on launch
-json_lock = threading.Lock()
-result_json_path = os.path.join(BASE_DIR, 'result.json')
-violation_json_path = os.path.join(BASE_DIR, 'violation.json')
 
-if not os.path.exists(result_json_path):
-    with open(result_json_path, 'w', encoding='utf-8') as f:
-        json.dump([{
-            "Id": 0,
-            "Name": "System Initializer",
-            "TotalMark": 0,
-            "TrustScore": 100,
-            "Status": "Pass",
-            "Date": time.strftime("%Y-%m-%d", time.localtime(time.time())),
-            "StId": 0,
-            "Link": ""
-        }], f, indent=4)
-
-if not os.path.exists(violation_json_path):
-    with open(violation_json_path, 'w', encoding='utf-8') as f:
-        json.dump([], f, indent=4)
-
-# Global Proctoring Variables
-Globalflag = False
-Student_Name = ''
-start_time = [0, 0, 0, 0, 0]
-end_time = [0, 0, 0, 0, 0]
-recorded_durations = []
-prev_state = ['Verified Student appeared', "Forward", "Only one person is detected", "Stay in the Test", "No Electronic Device Detected"]
-flag = [False, False, False, False, False]
-
-width = 640
-height = 480
-EDWidth = 640
-EDHeight = 480
-
-video = [(str(random.randint(1, 50000)) + ".mp4") for _ in range(5)]
-fourcc_default = cv2.VideoWriter_fourcc(*'mp4v')
-writer = [
-    cv2.VideoWriter(video[0], fourcc_default, 20, (width, height)),
-    cv2.VideoWriter(video[1], fourcc_default, 20, (width, height)),
-    cv2.VideoWriter(video[2], fourcc_default, 20, (width, height)),
-    cv2.VideoWriter(video[3], fourcc_default, 15, (1920, 1080)),
-    cv2.VideoWriter(video[4], fourcc_default, 20, (EDWidth, EDHeight))
-]
-
-# MediaPipe Face Detection
-if mp is not None:
+def _optional_import(name):
     try:
-        mpFaceDetection = mp.solutions.face_detection
-        mpDraw = mp.solutions.drawing_utils
-        faceDetection = mpFaceDetection.FaceDetection(
-            model_selection=1,
-            min_detection_confidence=0.35
-        )
-    except Exception:
-        mpFaceDetection = None
-        mpDraw = None
-        faceDetection = None
-else:
-    mpFaceDetection = None
-    mpDraw = None
-    faceDetection = None
+        return importlib.import_module(name)
+    except Exception as exc:
+        print(f"Optional dependency '{name}' unavailable: {exc}")
+        return None
 
-# Canonical 3D Head Pose Model for rigid solvePnP (+Y points downward to match OpenCV camera coordinates)
+
+mp = _optional_import('mediapipe')
+keyboard = _optional_import('keyboard')
+pyautogui = _optional_import('pyautogui')
+gw = _optional_import('pygetwindow')
+face_recognition = _optional_import('face_recognition')
+pyaudio = _optional_import('pyaudio')
+
 CANONICAL_FACE_3D = np.array([
-    [0.0, 0.0, 0.0],          # Nose tip (landmark 1)
-    [0.0, 330.0, -65.0],      # Chin (landmark 199)
-    [-225.0, -170.0, -135.0], # Left eye outer corner (landmark 33)
-    [225.0, -170.0, -135.0],  # Right eye outer corner (landmark 263)
-    [-150.0, 150.0, -125.0],  # Left mouth corner (landmark 61)
-    [150.0, 150.0, -125.0]    # Right mouth corner (landmark 291)
+    [0.0, 0.0, 0.0],           # Nose tip (1)
+    [0.0, 330.0, -65.0],       # Chin (152)
+    [-225.0, -170.0, -135.0],  # Left eye outer corner (33)
+    [225.0, -170.0, -135.0],   # Right eye outer corner (263)
+    [-150.0, 150.0, -125.0],   # Left mouth corner (61)
+    [150.0, 150.0, -125.0],    # Right mouth corner (291)
 ], dtype=np.float64)
+POSE_LANDMARKS = (1, 152, 33, 263, 61, 291)
 
-# Screen & Shortcuts
-shorcuts = []
-last_shortcut_time = 0
-active_window = None
-active_window_title = "Exam"
-exam_window_title = active_window_title
-
-# YOLO Model Loading with anchored path
-coco_path = os.path.join(BASE_DIR, "utils", "coco.txt")
-if os.path.exists(coco_path):
-    try:
-        with open(coco_path, "r", encoding="utf-8") as my_file:
-            data = my_file.read()
-        class_list = data.split("\n")
-    except Exception:
-        class_list = ["person", "cell phone", "remote"]
-else:
-    class_list = ["person", "cell phone", "remote"]
-
-yolo_weights = os.path.join(BASE_DIR, "yolov8n.pt")
-if not os.path.exists(yolo_weights):
-    yolo_weights = "yolov8n.pt"
-try:
-    model = YOLO(yolo_weights)
-except Exception as e:
-    print(f"Warning: YOLOv8 model loading failed: {e}")
-    model = None
-
-EDFlag = False
-
-# Voice Audio Configuration
 TRIGGER_RMS = 15
 RATE = 16000
 TIMEOUT_SECS = 0.5
 FRAME_SECS = 0.25
 CUSHION_SECS = 1
-SHORT_NORMALIZE = (1.0 / 32768.0)
+SHORT_NORMALIZE = 1.0 / 32768.0
 FORMAT = pyaudio.paInt16 if pyaudio else 2
 CHANNELS = 1
 SHORT_WIDTH = 2
 CHUNK = int(RATE * FRAME_SECS)
 CUSHION_FRAMES = int(CUSHION_SECS / FRAME_SECS)
-TIMEOUT_FRAMES = int(TIMEOUT_SECS / FRAME_SECS)
-f_name_directory = BASE_DIR
+MIN_SOUND_SECONDS = 0.75
+ELECTRONIC_DEVICE_CLASSES = ('cell phone', 'remote')
+_BROWSER_TITLE_RE = re.compile(r'\b(chrome|firefox|edge|brave|opera)\b')
+_EXAM_TITLE_RE = re.compile(r'\bexam\b')
 
-# Video Capture handle
+# Face-input camera helpers. The exam engine owns its own VideoSource instance.
 cap = None
 camera_lock = threading.Lock()
 
+HAAR_PATH = os.path.join(BASE_DIR, 'Haarcascades', 'haarcascade_frontalface_default.xml')
+_haar_detector = None
+if hasattr(cv2, 'CascadeClassifier') and os.path.exists(HAAR_PATH):
+    try:
+        _d = cv2.CascadeClassifier(HAAR_PATH)
+        if hasattr(_d, 'empty') and not _d.empty():
+            _haar_detector = _d
+    except Exception:
+        _haar_detector = None
+
+_mp_face_detection = None
+if mp is not None:
+    try:
+        _mp_face_detection = mp.solutions.face_detection.FaceDetection(
+            model_selection=1, min_detection_confidence=0.35
+        )
+    except Exception:
+        _mp_face_detection = None
+
+_yolo_model = None
+_yolo_loaded = False
+_yolo_lock = threading.Lock()
+
+
+def get_yolo_model():
+    global _yolo_model, _yolo_loaded
+    if _yolo_loaded:
+        return _yolo_model
+    with _yolo_lock:
+        if _yolo_loaded:
+            return _yolo_model
+        _yolo_loaded = True
+        try:
+            from ultralytics import YOLO
+            weights = os.path.join(BASE_DIR, 'yolov8n.pt')
+            _yolo_model = YOLO(weights)
+        except Exception as exc:
+            print(f"Warning: YOLOv8 model loading failed: {exc}")
+            _yolo_model = None
+        return _yolo_model
+
+
 def open_camera():
     for idx in (0, 1, 2):
-        try:
-            c = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-            if c.isOpened():
-                return c
-            c.release()
-        except Exception:
-            pass
-        try:
-            c = cv2.VideoCapture(idx)
-            if c.isOpened():
-                return c
-            c.release()
-        except Exception:
-            pass
-    return cv2.VideoCapture(0)
-
-# Thread-safe and atomic JSON write
-def write_json(new_data, filename='violation.json'):
-    filepath = os.path.join(BASE_DIR, filename)
-    with json_lock:
-        file_data = []
-        if os.path.exists(filepath):
+        for backend in (cv2.CAP_DSHOW, None):
             try:
-                with open(filepath, 'r', encoding='utf-8') as file:
-                    file_data = json.load(file)
-            except Exception:
-                file_data = []
-        file_data.append(new_data)
-        temp_path = filepath + '.tmp'
-        try:
-            with open(temp_path, 'w', encoding='utf-8') as file:
-                json.dump(file_data, file, indent=4)
-            shutil.move(temp_path, filepath)
-        except Exception as e:
-            print(f"Error saving {filename}: {e}")
-
-def move_file_to_output_folder(filename, folder='OutputVideos'):
-    source_path = os.path.join(BASE_DIR, filename)
-    destination_folder = os.path.join(BASE_DIR, 'static', folder)
-    os.makedirs(destination_folder, exist_ok=True)
-    destination_path = os.path.join(destination_folder, filename)
-
-    if os.path.exists(source_path):
-        try:
-            shutil.move(source_path, destination_path)
-            print(f"✅ Moved: {filename} to static/{folder}")
-        except Exception as e:
-            print(f"Error moving file {filename}: {e}")
-    else:
-        print(f"❌ File not found: {source_path}")
-
-def reduceBitRate(input_file, output_file):
-    try:
-        shutil.copy(input_file, output_file)
-    except Exception as e:
-        print(f"Warning copying video {input_file}: {e}")
-
-# Violation Recording Handlers
-def faceDetectionRecording(img, text):
-    global start_time, end_time, recorded_durations, prev_state, flag, writer, width, height
-    if img is not None and (img.shape[1] != width or img.shape[0] != height):
-        img = cv2.resize(img, (width, height))
-
-    if text != 'Verified Student appeared' and prev_state[0] == 'Verified Student appeared':
-        start_time[0] = time.time()
-        writer[0].write(img)
-    elif text != 'Verified Student appeared' and str(text) == prev_state[0] and (time.time() - start_time[0]) > 1:
-        flag[0] = True
-        writer[0].write(img)
-    elif text != 'Verified Student appeared' and str(text) == prev_state[0] and (time.time() - start_time[0]) <= 1:
-        flag[0] = False
-        writer[0].write(img)
-    else:
-        if prev_state[0] != "Verified Student appeared":
-            writer[0].release()
-            end_time[0] = time.time()
-            duration = max(1, math.ceil(end_time[0] - start_time[0]))
-            outputVideo = 'FDViolation' + video[0]
-            FDViolation = {
-                "Name": prev_state[0],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[0])),
-                "Duration": str(duration) + " seconds",
-                "Mark": math.floor(2 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            if flag[0]:
-                recorded_durations.append(FDViolation)
-                write_json(FDViolation)
-                reduceBitRate(video[0], outputVideo)
-                move_file_to_output_folder(outputVideo)
-            if os.path.exists(video[0]):
-                try:
-                    os.remove(video[0])
-                except Exception:
-                    pass
-            video[0] = str(random.randint(1, 50000)) + ".mp4"
-            writer[0] = cv2.VideoWriter(video[0], fourcc_default, 20, (width, height))
-            flag[0] = False
-    prev_state[0] = text
-
-def Head_record_duration(text, img):
-    global start_time, end_time, recorded_durations, prev_state, flag, writer, width, height
-    if img is not None and (img.shape[1] != width or img.shape[0] != height):
-        img = cv2.resize(img, (width, height))
-
-    if text != "Forward":
-        if str(text) != prev_state[1] and prev_state[1] == "Forward":
-            start_time[1] = time.time()
-            writer[1].write(img)
-        elif str(text) != prev_state[1] and prev_state[1] != "Forward":
-            writer[1].release()
-            end_time[1] = time.time()
-            duration = max(1, math.ceil(end_time[1] - start_time[1]))
-            outputVideo = 'HeadViolation' + video[1]
-            HeadViolation = {
-                "Name": prev_state[1],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[1])),
-                "Duration": str(duration) + " seconds",
-                "Mark": duration,
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            if flag[1]:
-                recorded_durations.append(HeadViolation)
-                write_json(HeadViolation)
-                reduceBitRate(video[1], outputVideo)
-                move_file_to_output_folder(outputVideo)
-            if os.path.exists(video[1]):
-                try:
-                    os.remove(video[1])
-                except Exception:
-                    pass
-            start_time[1] = time.time()
-            video[1] = str(random.randint(1, 50000)) + ".mp4"
-            writer[1] = cv2.VideoWriter(video[1], fourcc_default, 20, (width, height))
-            flag[1] = False
-        elif str(text) == prev_state[1] and (time.time() - start_time[1]) > 3:
-            flag[1] = True
-            writer[1].write(img)
-        elif str(text) == prev_state[1] and (time.time() - start_time[1]) <= 3:
-            flag[1] = False
-            writer[1].write(img)
-        prev_state[1] = text
-    else:
-        if prev_state[1] != "Forward":
-            writer[1].release()
-            end_time[1] = time.time()
-            duration = max(1, math.ceil(end_time[1] - start_time[1]))
-            outputVideo = 'HeadViolation' + video[1]
-            HeadViolation = {
-                "Name": prev_state[1],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[1])),
-                "Duration": str(duration) + " seconds",
-                "Mark": duration,
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            if flag[1]:
-                recorded_durations.append(HeadViolation)
-                write_json(HeadViolation)
-                reduceBitRate(video[1], outputVideo)
-                move_file_to_output_folder(outputVideo)
-            if os.path.exists(video[1]):
-                try:
-                    os.remove(video[1])
-                except Exception:
-                    pass
-            video[1] = str(random.randint(1, 50000)) + ".mp4"
-            writer[1] = cv2.VideoWriter(video[1], fourcc_default, 20, (width, height))
-            flag[1] = False
-        prev_state[1] = text
-
-def MTOP_record_duration(text, img):
-    global start_time, end_time, recorded_durations, prev_state, flag, writer, width, height
-    if img is not None and (img.shape[1] != width or img.shape[0] != height):
-        img = cv2.resize(img, (width, height))
-
-    if text != 'Only one person is detected' and prev_state[2] == 'Only one person is detected':
-        start_time[2] = time.time()
-        writer[2].write(img)
-    elif text != 'Only one person is detected' and str(text) == prev_state[2] and (time.time() - start_time[2]) > 3:
-        flag[2] = True
-        writer[2].write(img)
-    elif text != 'Only one person is detected' and str(text) == prev_state[2] and (time.time() - start_time[2]) <= 3:
-        flag[2] = False
-        writer[2].write(img)
-    else:
-        if prev_state[2] != "Only one person is detected":
-            writer[2].release()
-            end_time[2] = time.time()
-            duration = max(1, math.ceil(end_time[2] - start_time[2]))
-            outputVideo = 'MTOPViolation' + video[2]
-            MTOPViolation = {
-                "Name": prev_state[2],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[2])),
-                "Duration": str(duration) + " seconds",
-                "Mark": math.floor(1.5 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            if flag[2]:
-                recorded_durations.append(MTOPViolation)
-                write_json(MTOPViolation)
-                reduceBitRate(video[2], outputVideo)
-                move_file_to_output_folder(outputVideo)
-            if os.path.exists(video[2]):
-                try:
-                    os.remove(video[2])
-                except Exception:
-                    pass
-            video[2] = str(random.randint(1, 50000)) + ".mp4"
-            writer[2] = cv2.VideoWriter(video[2], fourcc_default, 20, (width, height))
-            flag[2] = False
-    prev_state[2] = text
-
-def SD_record_duration(text, img):
-    global start_time, end_time, prev_state, flag, writer
-    if img is not None and (img.shape[1] != 1920 or img.shape[0] != 1080):
-        img = cv2.resize(img, (1920, 1080))
-
-    if text != "Stay in the Test" and prev_state[3] == "Stay in the Test":
-        start_time[3] = time.time()
-        writer[3].write(img)
-    elif text != "Stay in the Test" and str(text) == prev_state[3] and (time.time() - start_time[3]) > 3:
-        flag[3] = True
-        writer[3].write(img)
-    elif text != "Stay in the Test" and str(text) == prev_state[3] and (time.time() - start_time[3]) <= 3:
-        flag[3] = False
-        writer[3].write(img)
-    else:
-        if prev_state[3] != "Stay in the Test":
-            writer[3].release()
-            end_time[3] = time.time()
-            duration = max(1, math.ceil(end_time[3] - start_time[3]))
-            outputVideo = 'SDViolation' + video[3]
-            SDViolation = {
-                "Name": prev_state[3],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[3])),
-                "Duration": str(duration) + " seconds",
-                "Mark": (2 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            if flag[3]:
-                recorded_durations.append(SDViolation)
-                write_json(SDViolation)
-                reduceBitRate(video[3], outputVideo)
-                move_file_to_output_folder(outputVideo)
-            if os.path.exists(video[3]):
-                try:
-                    os.remove(video[3])
-                except Exception:
-                    pass
-            video[3] = str(random.randint(1, 50000)) + ".mp4"
-            writer[3] = cv2.VideoWriter(video[3], fourcc_default, 15, (1920, 1080))
-            flag[3] = False
-    prev_state[3] = text
-
-def capture_screen():
-    screenshot = pyautogui.screenshot()
-    frame = np.array(screenshot)
-    frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-    if frame.shape[1] != 1920 or frame.shape[0] != 1080:
-        frame = cv2.resize(frame, (1920, 1080))
-    return frame
-
-def EDD_record_duration(text, img):
-    global start_time, end_time, prev_state, flag, writer, video, EDWidth, EDHeight
-    if img is not None and (img.shape[1] != EDWidth or img.shape[0] != EDHeight):
-        img = cv2.resize(img, (EDWidth, EDHeight))
-
-    if text == "Electronic Device Detected" and prev_state[4] == "No Electronic Device Detected":
-        start_time[4] = time.time()
-        writer[4].write(img)
-    elif text == "Electronic Device Detected" and str(text) == prev_state[4] and (time.time() - start_time[4]) > 2.0:
-        flag[4] = True
-        writer[4].write(img)
-    elif text == "Electronic Device Detected" and str(text) == prev_state[4] and (time.time() - start_time[4]) <= 2.0:
-        flag[4] = False
-        writer[4].write(img)
-    else:
-        if prev_state[4] == "Electronic Device Detected":
-            writer[4].release()
-            end_time[4] = time.time()
-            duration = max(1, math.ceil(end_time[4] - start_time[4]))
-            outputVideo = 'EDViolation' + video[4]
-            EDViolation = {
-                "Name": prev_state[4],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[4])),
-                "Duration": str(duration) + " seconds",
-                "Mark": math.floor(1.5 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            if flag[4]:
-                write_json(EDViolation)
-                reduceBitRate(video[4], outputVideo)
-                move_file_to_output_folder(outputVideo)
-            if os.path.exists(video[4]):
-                try:
-                    os.remove(video[4])
-                except Exception:
-                    pass
-            video[4] = str(random.randint(1, 50000)) + ".mp4"
-            writer[4] = cv2.VideoWriter(video[4], fourcc_default, 20, (EDWidth, EDHeight))
-            flag[4] = False
-    prev_state[4] = text
-
-def release_all_writers():
-    global writer
-    for w in writer:
-        try:
-            if w is not None:
-                w.release()
-        except Exception:
-            pass
-
-def deleteTrashVideos():
-    for f in list(video):
-        if os.path.exists(f):
-            try:
-                os.remove(f)
+                c = cv2.VideoCapture(idx, backend) if backend is not None else cv2.VideoCapture(idx)
+                if c is not None and c.isOpened():
+                    ok, frame = c.read()
+                    if ok and frame is not None:
+                        return c
+                if c is not None:
+                    c.release()
             except Exception:
                 pass
+    return None
 
-def init_exam_session():
-    """
-    Initializes a completely fresh set of video writers, random filenames,
-    and state trackers before every new exam attempt.
-    """
-    global writer, video, flag, prev_state, start_time, end_time, shorcuts, fourcc_default
-    
-    release_all_writers()
-    shorcuts.clear()
-    
-    video = [(str(random.randint(1, 50000)) + ".mp4") for _ in range(5)]
-    fourcc_default = cv2.VideoWriter_fourcc(*'mp4v')
-    writer = [
-        cv2.VideoWriter(video[0], fourcc_default, 20, (width, height)),
-        cv2.VideoWriter(video[1], fourcc_default, 20, (width, height)),
-        cv2.VideoWriter(video[2], fourcc_default, 20, (width, height)),
-        cv2.VideoWriter(video[3], fourcc_default, 15, (1920, 1080)),
-        cv2.VideoWriter(video[4], fourcc_default, 20, (EDWidth, EDHeight))
-    ]
-    
-    prev_state = [
-        "Verified Student appeared",
-        "Forward",
-        "Only one person is detected",
-        "Stay in the Test",
-        "No Electronic Device Detected"
-    ]
-    flag = [False, False, False, False, False]
-    now = time.time()
-    start_time = [now, now, now, now, now]
-    end_time = [now, now, now, now, now]
 
-def flush_all_active_violations():
-    """
-    Flushes and finalizes any ongoing violations at the moment of exam submission
-    so no active violation evidence is lost or discarded.
-    """
-    global start_time, end_time, prev_state, flag, writer, video
-    now = time.time()
+def release_face_camera():
+    global cap
+    with camera_lock:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+            cap = None
 
-    # 0: Face Detection
+
+def detect_face_in_frame(frame):
+    """Return True/False if a detector is available, otherwise None."""
+    if frame is None:
+        return None
+    if face_recognition is not None:
+        try:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            small = cv2.resize(rgb, (0, 0), fx=0.5, fy=0.5)
+            return len(face_recognition.face_locations(small)) > 0
+        except Exception:
+            pass
+    if _mp_face_detection is not None:
+        try:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            res = _mp_face_detection.process(rgb)
+            return bool(res.detections)
+        except Exception:
+            pass
+    if _haar_detector is not None:
+        try:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = _haar_detector.detectMultiScale(gray, 1.2, 4)
+            return len(faces) > 0
+        except Exception:
+            pass
+    return None
+
+
+def encode_face_from_image(path):
+    if face_recognition is None or not path or not os.path.exists(path):
+        return None
     try:
-        if prev_state[0] != "Verified Student appeared":
-            if writer[0] is not None:
-                writer[0].release()
-            duration = max(1, math.ceil(now - start_time[0]))
-            outputVideo = 'FDViolation' + video[0]
-            violation = {
-                "Name": prev_state[0],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[0])),
-                "Duration": f"{duration} seconds",
-                "Mark": math.floor(2 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            write_json(violation)
-            reduceBitRate(video[0], outputVideo)
-            move_file_to_output_folder(outputVideo)
-            prev_state[0] = "Verified Student appeared"
-    except Exception as e:
-        print(f"Notice flushing face violation: {e}")
+        image = face_recognition.load_image_file(path)
+        encodings = face_recognition.face_encodings(image)
+        if encodings:
+            return encodings[0]
+    except Exception as exc:
+        print(f"Could not encode profile image {path}: {exc}")
+    return None
 
-    # 1: Head Pose
-    try:
-        if prev_state[1] != "Forward":
-            if writer[1] is not None:
-                writer[1].release()
-            duration = max(1, math.ceil(now - start_time[1]))
-            outputVideo = 'HeadViolation' + video[1]
-            violation = {
-                "Name": prev_state[1],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[1])),
-                "Duration": f"{duration} seconds",
-                "Mark": duration,
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            write_json(violation)
-            reduceBitRate(video[1], outputVideo)
-            move_file_to_output_folder(outputVideo)
-            prev_state[1] = "Forward"
-    except Exception as e:
-        print(f"Notice flushing head pose violation: {e}")
 
-    # 2: Multiple Persons
-    try:
-        if prev_state[2] != "Only one person is detected":
-            if writer[2] is not None:
-                writer[2].release()
-            duration = max(1, math.ceil(now - start_time[2]))
-            outputVideo = 'MTOPViolation' + video[2]
-            violation = {
-                "Name": prev_state[2],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[2])),
-                "Duration": f"{duration} seconds",
-                "Mark": math.floor(1.5 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            write_json(violation)
-            reduceBitRate(video[2], outputVideo)
-            move_file_to_output_folder(outputVideo)
-            prev_state[2] = "Only one person is detected"
-    except Exception as e:
-        print(f"Notice flushing MTOP violation: {e}")
+class VideoSource:
+    """Single camera reader that publishes the latest frame to all workers."""
 
-    # 3: Screen Detection
-    try:
-        if prev_state[3] != "Stay in the Test":
-            if writer[3] is not None:
-                writer[3].release()
-            duration = max(1, math.ceil(now - start_time[3]))
-            outputVideo = 'SDViolation' + video[3]
-            violation = {
-                "Name": prev_state[3],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[3])),
-                "Duration": f"{duration} seconds",
-                "Mark": (2 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            write_json(violation)
-            reduceBitRate(video[3], outputVideo)
-            move_file_to_output_folder(outputVideo)
-            prev_state[3] = "Stay in the Test"
-    except Exception as e:
-        print(f"Notice flushing screen violation: {e}")
-
-    # 4: Electronic Device
-    try:
-        if prev_state[4] == "Electronic Device Detected":
-            if writer[4] is not None:
-                writer[4].release()
-            duration = max(1, math.ceil(now - start_time[4]))
-            outputVideo = 'EDViolation' + video[4]
-            violation = {
-                "Name": prev_state[4],
-                "Time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_time[4])),
-                "Duration": f"{duration} seconds",
-                "Mark": math.floor(1.5 * duration),
-                "Link": outputVideo,
-                "RId": get_resultId()
-            }
-            write_json(violation)
-            reduceBitRate(video[4], outputVideo)
-            move_file_to_output_folder(outputVideo)
-            prev_state[4] = "No Electronic Device Detected"
-    except Exception as e:
-        print(f"Notice flushing device violation: {e}")
-
-# Biometrics
-def face_confidence(face_distance, face_match_threshold=0.6):
-    linear_val = (1.0 - face_distance) / ((1.0 - face_match_threshold) * 2.0)
-    if face_distance > face_match_threshold:
-        return f"{max(0.0, round(linear_val * 100, 2))}%"
-    else:
-        value = (linear_val + ((1.0 - linear_val) * math.pow(max(0, (linear_val - 0.5) * 2), 0.2))) * 100
-        return f"{min(100.0, round(value, 2))}%"
-
-class FaceRecognition:
     def __init__(self):
-        self.face_locations = []
-        self.face_encodings = []
-        self.face_names = []
-        self.known_face_encodings = []
-        self.known_face_names = []
-        self.process_current_frame = True
-        self.encode_faces()
+        self.cap = open_camera()
+        if self.cap is None or not self.cap.isOpened():
+            if self.cap is not None:
+                try:
+                    self.cap.release()
+                except Exception:
+                    pass
+            raise RuntimeError('Webcam could not be opened')
+        self._cond = threading.Condition()
+        self._latest = None
+        self._seq = 0
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
 
-    def encode_faces(self):
-        if face_recognition is None:
-            return
-        self.known_face_encodings.clear()
-        self.known_face_names.clear()
-        profiles_dir = os.path.join(BASE_DIR, 'static', 'Profiles')
-        os.makedirs(profiles_dir, exist_ok=True)
-        for image in os.listdir(profiles_dir):
-            if not image.lower().endswith(('.jpg', '.jpeg', '.png')):
-                continue
+    def _loop(self):
+        while self._running:
             try:
-                img_path = os.path.join(profiles_dir, image)
-                face_image = face_recognition.load_image_file(img_path)
-                encodings = face_recognition.face_encodings(face_image)
-                if len(encodings) > 0:
-                    self.known_face_encodings.append(encodings[0])
-                    self.known_face_names.append(os.path.splitext(image)[0])
-            except Exception as e:
-                print(f"Skipping {image}: {e}")
+                ok, frame = self.cap.read()
+            except Exception:
+                ok, frame = False, None
+            if ok and frame is not None:
+                with self._cond:
+                    self._latest = frame
+                    self._seq += 1
+                    self._cond.notify_all()
+                time.sleep(0.01)
+            else:
+                time.sleep(0.05)
 
-    def run_recognition(self):
-        global Globalflag, Student_Name, cap
-        while Globalflag:
-            if cap is None or not cap.isOpened() or face_recognition is None:
-                time.sleep(0.5)
-                continue
+    def get_frame(self, last_seq, timeout=0.5):
+        with self._cond:
+            if self._seq == last_seq and self._running:
+                self._cond.wait(timeout)
+            if self._seq > last_seq and self._latest is not None:
+                return self._latest.copy(), self._seq
+            return None, last_seq
 
-            with camera_lock:
-                if cap is None or not cap.isOpened():
-                    time.sleep(0.2)
-                    continue
-                ret, frame = cap.read()
+    def release(self):
+        self._running = False
+        with self._cond:
+            self._cond.notify_all()
+        self._thread.join(timeout=2)
+        try:
+            self.cap.release()
+        except Exception:
+            pass
 
-            if not ret or frame is None:
-                time.sleep(0.1)
-                continue
 
+class ViolationTracker:
+    def __init__(self, session, key, neutral, prefix, min_seconds, mark_fn, size, fps):
+        self.session = session
+        self.key = key
+        self.neutral = neutral
+        self.prefix = prefix
+        self.min_seconds = min_seconds
+        self.mark_fn = mark_fn
+        self.size = size
+        self.fps = fps
+        self.current = neutral
+        self.start = 0.0
+        self.flagged = False
+        self.writer = None
+        self.temp_path = ''
+        self._last_frame_ts = 0.0
+
+    def _open_writer(self):
+        os.makedirs(self.session.temp_dir, exist_ok=True)
+        temp_path = os.path.join(self.session.temp_dir, f"{self.key}_{uuid.uuid4().hex}.mp4")
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        writer = cv2.VideoWriter(temp_path, fourcc, self.fps, self.size)
+        if not writer.isOpened():
             try:
-                text = "Verified Student disappeared"
-                if len(self.known_face_encodings) > 0:
-                    small_frame = cv2.resize(frame, (0, 0), fx=0.25, fy=0.25)
-                    rgb_small_frame = np.ascontiguousarray(small_frame[:, :, ::-1])
-                    self.face_locations = face_recognition.face_locations(rgb_small_frame)
-                    if len(self.face_locations) > 0:
-                        self.face_encodings = face_recognition.face_encodings(rgb_small_frame, self.face_locations)
-                        for face_encoding in self.face_encodings:
-                            face_distances = face_recognition.face_distance(self.known_face_encodings, face_encoding)
-                            if len(face_distances) > 0:
-                                best_match_index = int(np.argmin(face_distances))
-                                min_dist = face_distances[best_match_index]
-                                matched_name = str(self.known_face_names[best_match_index])
-                                if min_dist <= 0.58 and Student_Name.lower() in matched_name.lower():
-                                    text = "Verified Student appeared"
-
-                faceDetectionRecording(frame, text)
+                writer.release()
             except Exception:
                 pass
-            time.sleep(1)
+            print(f"Warning: could not open video writer for {self.key}")
+            return None, ''
+        self._last_frame_ts = 0.0
+        return writer, temp_path
 
-# Head Movement Detection using Rigid Canonical 3D Model
-def headMovmentDetection(image, face_mesh):
-    if face_mesh is None:
-        return
-    try:
-        image = cv2.cvtColor(cv2.flip(image, 1), cv2.COLOR_BGR2RGB)
-        image.flags.writeable = False
-        results = face_mesh.process(image)
-        image.flags.writeable = True
-        image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
-
-        img_h, img_w, _ = image.shape
-
-        if results.multi_face_landmarks:
-            for face_landmarks in results.multi_face_landmarks:
-                face_2d = []
-                # Landmark order matches CANONICAL_FACE_3D: (1, 199, 33, 263, 61, 291)
-                for idx in (1, 199, 33, 263, 61, 291):
-                    lm = face_landmarks.landmark[idx]
-                    x, y = int(lm.x * img_w), int(lm.y * img_h)
-                    face_2d.append([x, y])
-
-                face_2d = np.array(face_2d, dtype=np.float64)
-                focal_length = 1.0 * img_w
-                cam_matrix = np.array([[focal_length, 0, img_w / 2.0],
-                                       [0, focal_length, img_h / 2.0],
-                                       [0, 0, 1.0]], dtype=np.float64)
-                dist_matrix = np.zeros((4, 1), dtype=np.float64)
-                success, rot_vec, trans_vec = cv2.solvePnP(CANONICAL_FACE_3D, face_2d, cam_matrix, dist_matrix)
-                if not success:
-                    break
-                rmat, _ = cv2.Rodrigues(rot_vec)
-                angles, _, _, _, _, _ = cv2.RQDecomp3x3(rmat)
-
-                x_deg = angles[0]
-                y_deg = angles[1]
-
-                textHead = 'Forward'
-                if y_deg < -15:
-                    textHead = "Looking Left"
-                elif y_deg > 15:
-                    textHead = "Looking Right"
-                elif x_deg < -15:
-                    textHead = "Looking Down"
-                elif x_deg > 15:
-                    textHead = "Looking Up"
-
-                cv2.putText(image, textHead, (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                Head_record_duration(textHead, image)
-                break
-    except Exception:
-        pass
-
-# Keyboard Shortcut Detection with Debounce
-def shortcut_handler(event):
-    global last_shortcut_time, shorcuts
-    if event.event_type == keyboard.KEY_DOWN:
-        now = time.time()
-        if now - last_shortcut_time < 0.6:
+    def _write_frame(self, frame, now=None):
+        if frame is None or self.writer is None:
             return
-        shortcut = ''
-        if keyboard.is_pressed('ctrl') and keyboard.is_pressed('c'):
-            shortcut = 'Ctrl+C'
-        elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('v'):
-            shortcut = 'Ctrl+V'
-        elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('a'):
-            shortcut = 'Ctrl+A'
-        elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('x'):
-            shortcut = 'Ctrl+X'
-        elif keyboard.is_pressed('alt') and keyboard.is_pressed('tab'):
-            shortcut = 'Alt+Tab'
-        elif keyboard.is_pressed('win') and keyboard.is_pressed('tab'):
-            shortcut = 'Win+Tab'
-        elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('t'):
-            shortcut = 'Ctrl+T'
-        elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('w'):
-            shortcut = 'Ctrl+W'
-        elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('z'):
-            shortcut = 'Ctrl+Z'
-        elif keyboard.is_pressed('f12'):
-            shortcut = 'F12'
-        elif keyboard.is_pressed('print_screen'):
-            shortcut = 'Prt Scn'
-
-        if shortcut != "":
-            last_shortcut_time = now
-            shorcuts.append(shortcut)
-            print("Prohibited shortcut detected:", shortcut)
-
-def stop_keyboard_hook():
-    try:
-        keyboard.unhook_all()
-    except Exception:
-        pass
-
-# Screen and Window Detection
-def screenDetection():
-    textScreen = "Stay in the Test"
-    new_active_window = gw.getActiveWindow()
-    frame = capture_screen()
-
-    if new_active_window is not None and getattr(new_active_window, 'title', None):
-        current_title = new_active_window.title.lower()
-        valid_browsers = ["chrome", "firefox", "edge", "brave", "opera"]
-        is_browser = any(b in current_title for b in valid_browsers)
-        if is_browser and "exam" in current_title:
-            textScreen = "Stay in the Test"
-        else:
-            textScreen = "Move away from the Test"
-    else:
-        textScreen = "Move away from the Test"
-
-    SD_record_duration(textScreen, frame)
-
-# Electronic Device Detection
-def electronicDevicesDetection(frame):
-    global model, EDFlag
-    person_count = 0
-    if model is not None:
         try:
-            detect_params = model.predict(source=[frame], conf=0.45, save=False, verbose=False)
-            for result in detect_params:
-                boxes = result.boxes.cpu().numpy()
-                for box in boxes:
-                    detected_obj = result.names[int(box.cls[0])]
-                    if detected_obj == 'person':
-                        person_count += 1
-                    if detected_obj in ['cell phone', 'remote']:
-                        EDFlag = True
-                        x1, y1, x2, y2 = map(int, box.xyxy[0])
-                        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                        cv2.putText(frame, detected_obj, (x1, max(y1 - 10, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
-        except Exception as e:
-            print("YOLO detection error:", e)
+            if frame.shape[1] != self.size[0] or frame.shape[0] != self.size[1]:
+                frame = cv2.resize(frame, self.size)
+            now = time.monotonic() if now is None else now
+            if not self._last_frame_ts:
+                repeats = 1
+            else:
+                elapsed = max(0.0, now - self._last_frame_ts)
+                repeats = max(1, min(int(round(elapsed * self.fps)), max(1, self.fps * 2)))
+            self._last_frame_ts = now
+            for _ in range(repeats):
+                self.writer.write(frame)
+        except Exception as exc:
+            print(f"Video write error ({self.key}): {exc}")
 
-    if person_count > 1:
-        textMTOP = "More than one person is detected"
-    else:
-        textMTOP = "Only one person is detected"
+    def observe(self, label, frame=None):
+        with self.session.evidence_lock:
+            now = time.monotonic()
+            if label == self.neutral:
+                if self.current != self.neutral:
+                    self._finish(now)
+                self.current = self.neutral
+                return
+            if self.current == self.neutral:
+                self.current = label
+                self.start = now
+                self.flagged = False
+                self.writer, self.temp_path = self._open_writer()
+                self._write_frame(frame, now)
+            elif label == self.current:
+                self._write_frame(frame, now)
+                if now - self.start >= self.min_seconds:
+                    self.flagged = True
+            else:
+                self._finish(now)
+                self.current = label
+                self.start = now
+                self.flagged = False
+                self.writer, self.temp_path = self._open_writer()
+                self._write_frame(frame, now)
 
-    MTOP_record_duration(textMTOP, frame)
+    def _finish(self, now):
+        if self.writer is not None:
+            try:
+                self.writer.release()
+            except Exception:
+                pass
+            self.writer = None
+        temp_path = self.temp_path
+        self.temp_path = ''
+        if self.flagged and self.current != self.neutral:
+            duration = max(1, math.ceil(now - self.start))
+            link = ''
+            if temp_path and os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                out_name = f"{self.prefix}{self.session.exam_id}_{uuid.uuid4().hex}.mp4"
+                out_dir = os.path.join(BASE_DIR, 'static', 'OutputVideos')
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, out_name)
+                try:
+                    shutil.move(temp_path, out_path)
+                    if os.path.exists(out_path):
+                        link = out_name
+                except Exception as exc:
+                    print(f"Error moving evidence video: {exc}")
+            wall_start = time.time() - max(0.0, now - self.start) if self.start else time.time()
+            storage.add_violation(
+                self.session.exam_id,
+                self.current,
+                time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(wall_start)),
+                f"{duration} seconds",
+                self.mark_fn(duration),
+                link,
+            )
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+        self.current = self.neutral
+        self.start = 0.0
+        self.flagged = False
 
-    if EDFlag:
-        textED = 'Electronic Device Detected'
-    else:
-        textED = "No Electronic Device Detected"
+    def flush(self):
+        with self.session.evidence_lock:
+            if self.current != self.neutral:
+                self._finish(time.monotonic())
 
-    EDD_record_duration(textED, frame)
-    EDFlag = False
 
-# Audio Recording
 class Recorder:
+    def __init__(self, session):
+        self.session = session
+        self.p = None
+        self.stream = None
+        self.quiet = collections.deque(maxlen=CUSHION_FRAMES)
+        self.timeout = 0.0
+        self.initialized = False
+
     @staticmethod
     def rms(frame):
         if not frame:
@@ -897,17 +372,12 @@ class Recorder:
         count = len(frame) // SHORT_WIDTH
         if count == 0:
             return 0.0
-        format = "%dh" % count
-        shorts = struct.unpack(format, frame[:count * SHORT_WIDTH])
+        try:
+            shorts = struct.unpack("%dh" % count, frame[:count * SHORT_WIDTH])
+        except Exception:
+            return 0.0
         sum_squares = sum((s * SHORT_NORMALIZE) ** 2 for s in shorts)
         return math.sqrt(sum_squares / count) * 1000
-
-    def __init__(self):
-        self.p = None
-        self.stream = None
-        self.quiet = collections.deque(maxlen=CUSHION_FRAMES)
-        self.timeout = 0
-        self.initialized = False
 
     def init_audio(self):
         if self.initialized and self.stream is not None:
@@ -917,60 +387,76 @@ class Recorder:
         try:
             self.p = pyaudio.PyAudio()
             if self.p.get_device_count() == 0:
+                self._terminate_audio()
                 return False
-            self.stream = self.p.open(format=FORMAT,
-                                      channels=CHANNELS,
-                                      rate=RATE,
-                                      input=True,
-                                      output=False,
-                                      frames_per_buffer=CHUNK)
+            self.stream = self.p.open(
+                format=FORMAT,
+                channels=CHANNELS,
+                rate=RATE,
+                input=True,
+                output=False,
+                frames_per_buffer=CHUNK,
+            )
             self.initialized = True
             return True
-        except Exception as e:
-            print(f"Warning: Audio device could not be opened: {e}")
+        except Exception as exc:
+            print(f"Warning: Audio device could not be opened: {exc}")
+            self._terminate_audio()
             return False
 
+    def _terminate_audio(self):
+        if self.p is not None:
+            try:
+                self.p.terminate()
+            except Exception:
+                pass
+            self.p = None
+        self.initialized = False
+
     def record(self):
-        global Globalflag
         if not self.init_audio():
             print("Microphone not available, skipping audio proctoring.")
             return
-
         self.quiet.clear()
+        self.timeout = 0.0
         sound = []
         begin_time = None
         try:
-            while Globalflag:
+            while not self.session.stop_event.is_set():
                 try:
                     data = self.stream.read(CHUNK, exception_on_overflow=False)
                 except Exception:
-                    time.sleep(0.1)
+                    time.sleep(0.05)
                     continue
-
                 if self.inSound(data):
                     sound.append(data)
                     if begin_time is None:
                         begin_time = datetime.datetime.now()
                 else:
-                    if len(sound) > 0 and begin_time is not None:
-                        duration = max(1, math.floor((datetime.datetime.now() - begin_time).total_seconds()))
-                        self.write(sound, begin_time, duration)
-                        sound.clear()
+                    if sound and begin_time is not None:
+                        self._finish_sound(sound, begin_time)
+                        sound = []
                         begin_time = None
                     else:
                         self.quiet.append(data)
                 time.sleep(0.01)
-        except Exception as e:
-            print("Error in audio recording loop:", e)
+        except Exception as exc:
+            print("Error in audio recording loop:", exc)
         finally:
-            if len(sound) > 0 and begin_time is not None:
+            if sound and begin_time is not None:
                 try:
-                    duration = max(1, math.floor((datetime.datetime.now() - begin_time).total_seconds()))
-                    self.write(sound, begin_time, duration)
-                    sound.clear()
-                except Exception as ex:
-                    print("Error flushing active audio buffer:", ex)
+                    self._finish_sound(sound, begin_time)
+                except Exception as exc:
+                    print("Error flushing active audio buffer:", exc)
             self.close()
+
+    def _finish_sound(self, sound, begin_time):
+        elapsed = (datetime.datetime.now() - begin_time).total_seconds()
+        if elapsed < MIN_SOUND_SECONDS:
+            return  # ignore short blips/clicks
+        duration = max(1, math.floor(elapsed))
+        self.write(sound, begin_time, duration)
+        self.quiet.clear()
 
     def inSound(self, data):
         rms_val = self.rms(data)
@@ -980,35 +466,34 @@ class Recorder:
             return True
         if curr < self.timeout:
             return True
-        self.timeout = 0
+        self.timeout = 0.0
         return False
 
     def write(self, sound, begin_time, duration):
         try:
             recording = b''.join(list(self.quiet) + sound)
-            filename = f"{random.randint(1, 50000)}VoiceViolation"
             out_dir = os.path.join(BASE_DIR, 'static', 'OutputAudios')
             os.makedirs(out_dir, exist_ok=True)
-            pathname = os.path.join(out_dir, f'{filename}.wav')
+            filename = f"{self.session.exam_id}_voice_{uuid.uuid4().hex}.wav"
+            pathname = os.path.join(out_dir, filename)
             with wave.open(pathname, 'wb') as wf:
                 wf.setnchannels(CHANNELS)
                 sample_width = self.p.get_sample_size(FORMAT) if self.p else SHORT_WIDTH
                 wf.setsampwidth(sample_width)
                 wf.setframerate(RATE)
                 wf.writeframes(recording)
-
-            voiceViolation = {
-                "Name": "Common Noise is detected.",
-                "Time": begin_time.strftime("%Y-%m-%d %H:%M:%S"),
-                "Duration": str(duration) + " seconds",
-                "Mark": duration,
-                "Link": f'{filename}.wav',
-                "RId": get_resultId()
-            }
-            write_json(voiceViolation)
-            print(f"[+] Saved audio violation: {pathname}")
-        except Exception as e:
-            print("Error saving audio file:", e)
+            if os.path.exists(pathname) and os.path.getsize(pathname) > 0:
+                storage.add_violation(
+                    self.session.exam_id,
+                    "Common Noise is detected.",
+                    begin_time.strftime('%Y-%m-%d %H:%M:%S'),
+                    f"{duration} seconds",
+                    duration,
+                    filename,
+                )
+                print(f"[+] Saved audio violation: {pathname}")
+        except Exception as exc:
+            print("Error saving audio file:", exc)
 
     def close(self):
         try:
@@ -1016,146 +501,425 @@ class Recorder:
                 self.stream.stop_stream()
                 self.stream.close()
                 self.stream = None
-            if self.p is not None:
-                self.p.terminate()
-                self.p = None
         except Exception:
             pass
-        self.initialized = False
+        self._terminate_audio()
 
-# Cheat Detection Worker Loops
-def cheat_Detection1():
+
+def process_head_frame(image, face_mesh):
+    """Return (head_label, annotated_frame). Always returns a neutral label when no face."""
+    if face_mesh is None or image is None:
+        return "Forward", image
     try:
-        deleteTrashVideos()
-        global Globalflag
-        if mp is None:
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        annotated = image.copy()
+        rgb.flags.writeable = False
+        results = face_mesh.process(rgb)
+        rgb.flags.writeable = True
+        if not results.multi_face_landmarks:
+            return "Forward", annotated
+        img_h, img_w = annotated.shape[:2]
+        for face_landmarks in results.multi_face_landmarks:
+            face_2d = []
+            for idx in POSE_LANDMARKS:
+                lm = face_landmarks.landmark[idx]
+                face_2d.append([int(lm.x * img_w), int(lm.y * img_h)])
+            face_2d = np.array(face_2d, dtype=np.float64)
+            focal_length = 1.0 * img_w
+            cam_matrix = np.array(
+                [[focal_length, 0, img_w / 2.0],
+                 [0, focal_length, img_h / 2.0],
+                 [0, 0, 1.0]], dtype=np.float64
+            )
+            dist_matrix = np.zeros((4, 1), dtype=np.float64)
+            success, rot_vec, _ = cv2.solvePnP(
+                CANONICAL_FACE_3D, face_2d, cam_matrix, dist_matrix
+            )
+            if not success:
+                return "Forward", annotated
+            rmat, _ = cv2.Rodrigues(rot_vec)
+            angles, _, _, _, _, _ = cv2.RQDecomp3x3(rmat)
+            x_deg, y_deg = float(angles[0]), float(angles[1])
+            label = 'Forward'
+            if y_deg < -15:
+                label = "Looking Left"
+            elif y_deg > 15:
+                label = "Looking Right"
+            elif x_deg < -15:
+                label = "Looking Down"
+            elif x_deg > 15:
+                label = "Looking Up"
+            cv2.putText(annotated, label, (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+            return label, annotated
+        return "Forward", annotated
+    except Exception as exc:
+        print(f"Head pose detection error: {exc}")
+        return "Forward", image
+
+
+_screen_warning_printed = False
+_yolo_warning_printed = False
+
+
+def screen_detection(session):
+    global _screen_warning_printed
+    if gw is None or pyautogui is None:
+        if not _screen_warning_printed:
+            print("Screen monitoring unavailable (pygetwindow/pyautogui missing).")
+            _screen_warning_printed = True
+        return "Stay in the Test", None
+    try:
+        new_active_window = gw.getActiveWindow()
+        frame = capture_screen()
+    except Exception as exc:
+        print(f"Screen capture/window error: {exc}")
+        return "Stay in the Test", None
+    text_screen = "Stay in the Test"
+    if new_active_window is not None and getattr(new_active_window, 'title', None):
+        title = str(new_active_window.title).lower()
+        if _BROWSER_TITLE_RE.search(title) and _EXAM_TITLE_RE.search(title):
+            text_screen = "Stay in the Test"
+        else:
+            text_screen = "Move away from the Test"
+    else:
+        text_screen = "Move away from the Test"
+    return text_screen, frame
+
+
+def capture_screen():
+    screenshot = pyautogui.screenshot()
+    frame = np.array(screenshot)
+    frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+    if frame.shape[1] > 1280 or frame.shape[0] > 720:
+        frame = cv2.resize(frame, (1280, 720))
+    return frame
+
+
+def electronic_devices_detection(frame):
+    """Return (mtop_label, ed_label, annotated_frame)."""
+    global _yolo_warning_printed
+    model = get_yolo_model()
+    annotated = frame.copy()
+    if model is None:
+        if not _yolo_warning_printed:
+            print("YOLO model unavailable; multi-person/device detection disabled.")
+            _yolo_warning_printed = True
+        return "Only one person is detected", "No Electronic Device Detected", annotated
+    person_count = 0
+    ed_flag = False
+    try:
+        results = model.predict(source=[frame], conf=0.45, save=False, verbose=False)
+        for result in results:
+            boxes = result.boxes.cpu().numpy()
+            for box in boxes:
+                detected_obj = result.names[int(box.cls[0])]
+                if detected_obj == 'person':
+                    person_count += 1
+                if detected_obj in ELECTRONIC_DEVICE_CLASSES:
+                    ed_flag = True
+                    x1, y1, x2, y2 = map(int, box.xyxy[0])
+                    cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                    cv2.putText(
+                        annotated, detected_obj, (x1, max(y1 - 10, 20)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2
+                    )
+    except Exception as exc:
+        print("YOLO detection error:", exc)
+    mtop_label = "More than one person is detected" if person_count > 1 else "Only one person is detected"
+    ed_label = "Electronic Device Detected" if ed_flag else "No Electronic Device Detected"
+    return mtop_label, ed_label, annotated
+
+
+class ProctoringSession:
+    def __init__(self, exam_id, student_id, student_name, profile_path):
+        self.exam_id = int(exam_id)
+        self.student_id = int(student_id)
+        self.student_name = student_name
+        self.profile_path = profile_path
+        self.stop_event = threading.Event()
+        self.evidence_lock = threading.RLock()
+        self.temp_dir = os.path.join(BASE_DIR, '.tmp_evidence', f"exam_{self.exam_id}_{uuid.uuid4().hex}")
+        os.makedirs(self.temp_dir, exist_ok=True)
+        self.source = None
+        try:
+            self._init_session(profile_path)
+        except Exception:
+            if self.source is not None:
+                try:
+                    self.source.release()
+                except Exception:
+                    pass
+            shutil.rmtree(self.temp_dir, ignore_errors=True)
+            raise
+
+    def _init_session(self, profile_path):
+        self.source = VideoSource()
+        self.face_encoding = encode_face_from_image(profile_path)
+        self.face_mesh = None
+        if mp is not None:
+            try:
+                self.face_mesh = mp.solutions.face_mesh.FaceMesh(
+                    min_detection_confidence=0.5, min_tracking_confidence=0.5
+                )
+            except Exception as exc:
+                print(f"FaceMesh init warning: {exc}")
+        self.trackers = {
+            'face': ViolationTracker(self, 'face', 'Verified Student appeared', 'FDViolation', 1.0,
+                                     lambda d: math.floor(2 * d), (640, 480), 20),
+            'head': ViolationTracker(self, 'head', 'Forward', 'HeadViolation', 3.0,
+                                     lambda d: d, (640, 480), 20),
+            'mtop': ViolationTracker(self, 'mtop', 'Only one person is detected', 'MTOPViolation', 3.0,
+                                     lambda d: math.floor(1.5 * d), (640, 480), 20),
+            'screen': ViolationTracker(self, 'screen', 'Stay in the Test', 'SDViolation', 3.0,
+                                       lambda d: 2 * d, (1280, 720), 15),
+            'ed': ViolationTracker(self, 'ed', 'No Electronic Device Detected', 'EDViolation', 2.0,
+                                   lambda d: math.floor(1.5 * d), (640, 480), 20),
+        }
+        self.recorder = Recorder(self)
+        self.shortcuts = []
+        self._shortcut_lock = threading.Lock()
+        self._last_shortcut_time = 0.0
+        self._threads = []
+        self._started = False
+        self._stopped = False
+        self.started_at = time.time()
+
+    def _shortcut_callback(self, event):
+        if self.stop_event.is_set() or keyboard is None:
             return
-        mp_face_mesh = mp.solutions.face_mesh
-        face_mesh = mp_face_mesh.FaceMesh(min_detection_confidence=0.5, min_tracking_confidence=0.5)
-        while Globalflag:
-            if cap is None or not cap.isOpened():
-                time.sleep(0.5)
+        try:
+            if event.event_type != keyboard.KEY_DOWN:
+                return
+            now = time.time()
+            with self._shortcut_lock:
+                if now - self._last_shortcut_time < 0.6:
+                    return
+                shortcut = ''
+                if keyboard.is_pressed('ctrl') and keyboard.is_pressed('c'):
+                    shortcut = 'Ctrl+C'
+                elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('v'):
+                    shortcut = 'Ctrl+V'
+                elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('a'):
+                    shortcut = 'Ctrl+A'
+                elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('x'):
+                    shortcut = 'Ctrl+X'
+                elif keyboard.is_pressed('alt') and keyboard.is_pressed('tab'):
+                    shortcut = 'Alt+Tab'
+                elif keyboard.is_pressed('win') and keyboard.is_pressed('tab'):
+                    shortcut = 'Win+Tab'
+                elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('t'):
+                    shortcut = 'Ctrl+T'
+                elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('w'):
+                    shortcut = 'Ctrl+W'
+                elif keyboard.is_pressed('ctrl') and keyboard.is_pressed('z'):
+                    shortcut = 'Ctrl+Z'
+                elif keyboard.is_pressed('f12'):
+                    shortcut = 'F12'
+                elif keyboard.is_pressed('print_screen'):
+                    shortcut = 'Prt Scn'
+                if shortcut:
+                    self._last_shortcut_time = now
+                    self.shortcuts.append(shortcut)
+                    print("Prohibited shortcut detected:", shortcut)
+        except Exception as exc:
+            print(f"Shortcut handler error: {exc}")
+
+    def start(self):
+        if self._started:
+            return
+        self._started = True
+        self._threads = [
+            threading.Thread(target=self._worker_face, daemon=True),
+            threading.Thread(target=self._worker_head, daemon=True),
+            threading.Thread(target=self._worker_screen_yolo, daemon=True),
+            threading.Thread(target=self.recorder.record, daemon=True),
+        ]
+        for t in self._threads:
+            t.start()
+        if keyboard is not None:
+            try:
+                keyboard.hook(self._shortcut_callback)
+            except Exception as exc:
+                print("Keyboard hook error:", exc)
+
+    def _face_label(self, frame):
+        # Identity check when face_recognition + enrollment encoding are available.
+        if face_recognition is not None and self.face_encoding is not None:
+            try:
+                small = cv2.resize(frame, (0, 0), fx=0.25, fy=0.25)
+                rgb = np.ascontiguousarray(small[:, :, ::-1])
+                locations = face_recognition.face_locations(rgb)
+                if not locations:
+                    return "Verified Student disappeared"
+                encodings = face_recognition.face_encodings(rgb, locations)
+                for enc in encodings:
+                    dist = face_recognition.face_distance([self.face_encoding], enc)[0]
+                    if float(dist) <= 0.58:
+                        return "Verified Student appeared"
+                return "Verified Student disappeared"
+            except Exception as exc:
+                print(f"Face recognition error: {exc}")
+                return "Verified Student appeared"
+        # Fallback: presence-only detection if any detector is available.
+        presence = detect_face_in_frame(frame)
+        if presence is None:
+            return None
+        return "Verified Student appeared" if presence else "Verified Student disappeared"
+
+    def _worker_face(self):
+        last_seq = 0
+        while not self.stop_event.is_set():
+            frame, last_seq = self.source.get_frame(last_seq, timeout=0.2)
+            if frame is None:
                 continue
-            with camera_lock:
-                if cap is None or not cap.isOpened():
-                    time.sleep(0.2)
-                    continue
-                success, image = cap.read()
-            if not success or image is None:
-                time.sleep(0.1)
+            label = self._face_label(frame)
+            if label is None:
                 continue
             try:
-                headMovmentDetection(image, face_mesh)
-            except Exception:
-                pass
-            time.sleep(0.08)
-        deleteTrashVideos()
-    except Exception as e:
-        print("Error in cheat_Detection1:", e)
+                self.trackers['face'].observe(label, frame)
+            except Exception as exc:
+                print(f"Face worker error: {exc}")
 
-def cheat_Detection2():
-    try:
-        global Globalflag
-        deleteTrashVideos()
-        screen_timer = 0
-        yolo_timer = 0
-        while Globalflag:
-            if cap is None or not cap.isOpened():
-                time.sleep(0.5)
+    def _worker_head(self):
+        last_seq = 0
+        while not self.stop_event.is_set():
+            frame, last_seq = self.source.get_frame(last_seq, timeout=0.2)
+            if frame is None:
                 continue
-            with camera_lock:
-                if cap is None or not cap.isOpened():
-                    time.sleep(0.2)
-                    continue
-                success, image = cap.read()
-            if not success or image is None:
-                time.sleep(0.1)
-                continue
+            label, annotated = process_head_frame(frame, self.face_mesh)
+            try:
+                self.trackers['head'].observe(label, annotated if label != 'Forward' else None)
+            except Exception as exc:
+                print(f"Head worker error: {exc}")
 
+    def _worker_screen_yolo(self):
+        last_seq = 0
+        screen_timer = 0.0
+        yolo_timer = 0.0
+        while not self.stop_event.is_set():
+            frame, last_seq = self.source.get_frame(last_seq, timeout=0.2)
+            if frame is None:
+                continue
             now = time.time()
-            # Run screen detection every 1.5 seconds to reduce CPU load
-            if now - screen_timer > 1.5:
-                screenDetection()
+            try:
+                if now - yolo_timer > 0.5:
+                    mtop_label, ed_label, annotated = electronic_devices_detection(frame)
+                    self.trackers['mtop'].observe(mtop_label, annotated)
+                    self.trackers['ed'].observe(ed_label, annotated)
+                    yolo_timer = now
+            except Exception as exc:
+                print(f"YOLO worker error: {exc}")
+                yolo_timer = now
+            try:
+                if now - screen_timer > 1.5:
+                    screen_label, screen_frame = screen_detection(self)
+                    self.trackers['screen'].observe(screen_label, screen_frame)
+                    screen_timer = now
+            except Exception as exc:
+                print(f"Screen worker error: {exc}")
                 screen_timer = now
 
-            # Throttle YOLO to every 0.5s to prevent CPU overload
-            if now - yolo_timer > 0.5:
-                electronicDevicesDetection(image.copy())
-                yolo_timer = now
-
-            time.sleep(0.08)
-        deleteTrashVideos()
-    except Exception as e:
-        print("Error in cheat_Detection2:", e)
-
-# Result & Query Helpers
-def get_resultId():
-    with json_lock:
-        if not os.path.exists(result_json_path):
-            return 1
-        try:
-            with open(result_json_path, 'r', encoding='utf-8') as file:
-                file_data = json.load(file)
-                if not file_data:
-                    return 1
-                file_data.sort(key=lambda x: x.get("Id", 0))
-                return file_data[-1].get('Id', 0) + 1
-        except Exception:
-            return 1
-
-def get_TrustScore(Rid):
-    with json_lock:
-        if not os.path.exists(violation_json_path):
-            return 0
-        try:
-            with open(violation_json_path, 'r', encoding='utf-8') as file:
-                file_data = json.load(file)
-                try:
-                    target_id = int(Rid)
-                except (ValueError, TypeError):
-                    target_id = Rid
-                filtered_data = [item for item in file_data if item.get("RId") == target_id]
-                return sum(item.get("Mark", 0) for item in filtered_data)
-        except Exception:
-            return 0
-
-def getResults():
-    with json_lock:
-        if not os.path.exists(result_json_path):
-            return []
-        try:
-            with open(result_json_path, 'r', encoding='utf-8') as file:
-                return json.load(file)
-        except Exception:
-            return []
-
-def getResultDetails(rid):
-    with json_lock:
-        result_data = []
-        violation_data = []
-        if os.path.exists(result_json_path):
+    def stop(self):
+        if self._stopped:
+            return
+        self._stopped = True
+        self.stop_event.set()
+        if keyboard is not None:
             try:
-                with open(result_json_path, 'r', encoding='utf-8') as file:
-                    result_data = json.load(file)
+                keyboard.unhook_all()
             except Exception:
                 pass
-        if os.path.exists(violation_json_path):
-            try:
-                with open(violation_json_path, 'r', encoding='utf-8') as file:
-                    violation_data = json.load(file)
-            except Exception:
-                pass
+        for t in self._threads:
+            if t.is_alive():
+                t.join(timeout=4.0)
         try:
-            target_id = int(rid)
-        except (ValueError, TypeError):
-            target_id = 0
-        filtered_result = [item for item in result_data if item.get("Id") == target_id]
-        filtered_violations = [item for item in violation_data if item.get("RId") == target_id]
-        return {
-            "Result": filtered_result,
-            "Violation": filtered_violations
-        }
+            self.recorder.close()
+        except Exception:
+            pass
+        for tracker in self.trackers.values():
+            try:
+                tracker.flush()
+            except Exception as exc:
+                print(f"Flush error ({tracker.key}): {exc}")
+        try:
+            with self._shortcut_lock:
+                shortcuts = list(self.shortcuts)
+                self.shortcuts.clear()
+            if shortcuts:
+                unique = list(dict.fromkeys(shortcuts))
+                storage.add_violation(
+                    self.exam_id,
+                    f"Prohibited Shortcuts ({','.join(unique)}) detected.",
+                    f"{len(shortcuts)} Counts",
+                    '',
+                    min(15.0, 1.5 * len(shortcuts)),
+                    '',
+                )
+        except Exception as exc:
+            print(f"Shortcut violation save error: {exc}")
+        try:
+            self.source.release()
+        except Exception:
+            pass
+        try:
+            if self.face_mesh is not None and hasattr(self.face_mesh, 'close'):
+                self.face_mesh.close()
+        except Exception:
+            pass
+        try:
+            if os.path.isdir(self.temp_dir):
+                shutil.rmtree(self.temp_dir, ignore_errors=True)
+        except Exception:
+            pass
 
-# Initialized objects
-a = Recorder()
-fr = FaceRecognition()
+
+_manager_lock = threading.RLock()
+_active_session = None
+
+
+def start_session(exam_id, student_id, student_name, profile_path):
+    global _active_session
+    with _manager_lock:
+        if _active_session is not None:
+            if _active_session.exam_id == int(exam_id) and not _active_session._stopped:
+                return _active_session
+            if not _active_session._stopped:
+                raise RuntimeError('Another exam session is currently active on this camera.')
+            _active_session = None
+        session = ProctoringSession(exam_id, student_id, student_name, profile_path)
+        session.start()
+        _active_session = session
+        return session
+
+
+def stop_session(exam_id=None):
+    global _active_session
+    with _manager_lock:
+        session = _active_session
+        if session is None:
+            return
+        if exam_id is not None and session.exam_id != int(exam_id):
+            return
+        _active_session = None
+        session.stop()
+
+
+def stop_session_for_student(student_id):
+    global _active_session
+    if student_id is None:
+        return
+    with _manager_lock:
+        session = _active_session
+        if session is None:
+            return
+        try:
+            if int(session.student_id) != int(student_id):
+                return
+        except (TypeError, ValueError):
+            return
+        _active_session = None
+        session.stop()
+
+
+def get_active_session():
+    return _active_session

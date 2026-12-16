@@ -12,7 +12,7 @@
 [![YOLOv8](https://img.shields.io/badge/YOLOv8-Ultralytics-00FFFF?style=for-the-badge&logo=yolo&logoColor=black)](https://github.com/ultralytics/ultralytics)
 [![MediaPipe](https://img.shields.io/badge/MediaPipe-Google-0078D4?style=for-the-badge&logo=google&logoColor=white)](https://developers.google.com/mediapipe)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Bootstrap](https://img.shields.io/badge/Bootstrap-4.5-7952B3?style=for-the-badge&logo=bootstrap&logoColor=white)](https://getbootstrap.com/)
+[![Bootstrap](https://img.shields.io/badge/Bootstrap-5.1.3-7952B3?style=for-the-badge&logo=bootstrap&logoColor=white)](https://getbootstrap.com/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
 <br/>
@@ -144,7 +144,7 @@ $$K = \begin{bmatrix} f & 0 & \frac{W}{2} \\ 0 & f & \frac{H}{2} \\ 0 & 0 & 1 \e
 ### 2. Standardized 3D Canonical Facial Model
 Six critical facial landmarks are mapped against an invariant anatomical 3D space. To strictly align with OpenCV's camera projection coordinate system (where $+X$ points right, $+Y$ points **downward**, and $+Z$ points forward into the camera), the canonical coordinates are mathematically standardized as:
 - **Nose Tip (Landmark 1):** $(0.0, 0.0, 0.0)$
-- **Chin (Landmark 199):** $(0.0, +330.0, -65.0)$ *(below nose tip)*
+- **Chin (Landmark 152):** $(0.0, +330.0, -65.0)$ *(below nose tip)*
 - **Left Eye Outer Corner (Landmark 33):** $(-225.0, -170.0, -135.0)$ *(above nose tip)*
 - **Right Eye Outer Corner (Landmark 263):** $(+225.0, -170.0, -135.0)$ *(above nose tip)*
 - **Left Mouth Corner (Landmark 61):** $(-150.0, +150.0, -125.0)$ *(below nose tip)*
@@ -222,9 +222,10 @@ Unlike traditional configurations requiring an external MySQL server, this proje
 - **Auto-Bootstrapping:** Automatically creates tables and seeds default test accounts on initial startup.
 - **Zero Configuration:** Eliminates the need to install or configure MySQL / phpMyAdmin.
 
-### Thread-Safe Atomic JSON Event Store
-- Exam results (`result.json`) and violation evidence registries (`violation.json`) are governed by Python `threading.Lock` primitives.
-- Disk operations use atomic temporary writes (`.tmp` $\rightarrow$ `shutil.move`) to prevent JSON file corruption during sudden system shutdowns.
+### Transactional Exam & Evidence Storage
+- Exam sessions, grades, trust scores and violations are stored in SQLite tables (`exam_sessions`, `violations`) with WAL mode and a process-wide lock for writes.
+- Legacy `result.json` / `violation.json` records are migrated automatically on first startup.
+- Evidence recordings are written to per-session temp files and moved atomically into `static/OutputVideos` / `static/OutputAudios`; temporary files are always cleaned up.
 
 ---
 
@@ -257,7 +258,7 @@ To ensure fail-safe performance during live faculty demonstrations and productio
 4. **Resilient Video Evidence Reviewer & Direct Download:**
    - Augmented the administrative video evidence viewer (`/adminResultDetailsVideo`) with native HTML5 fallback controls and direct `.mp4` / `.wav` evidence file download links for frictionless offline evaluation.
 5. **Zero-Console-Error Frontend Polish:**
-   - Sanitized all 16 Jinja2 templates, injected data URI favicons to silence browser `/favicon.ico` 404 warnings, and provided dual Bootstrap 4 (`data-toggle`) and Bootstrap 5 (`data-bs-toggle`) attributes for candidate CRUD modals.
+   - Updated templates to Bootstrap 5 classes, injected data URI favicons to silence browser `/favicon.ico` 404 warnings, fixed audio/overlay modal stacking, and added CSRF tokens to all state-changing forms.
 
 ---
 
@@ -274,7 +275,7 @@ To ensure fail-safe performance during live faculty demonstrations and productio
 | **Audio Processing** | **PyAudio & Wave** | Real-time microphone buffer sampling, RMS trigger, `.wav` export |
 | **System Automation** | **PyAutoGUI & Keyboard** | Screen capture and global low-level keyboard event hooking |
 | **Frontend UI** | **HTML5, CSS3, JavaScript**| Responsive candidate interface and administrative dashboards |
-| **Styling** | **Bootstrap 4.5 & Boxicons**| Clean layout, modal dialogs, and responsive navigation |
+| **Styling** | **Bootstrap 5.1.3 & Boxicons**| Clean layout, modal dialogs, and responsive navigation |
 
 ---
 
@@ -286,11 +287,12 @@ Final-Year-Major-Project/
 ├── run.ps1                     # 1-Click Automated Launcher for PowerShell
 ├── run.sh                      # 1-Click Automated Launcher for Linux/macOS
 ├── app.py                      # Flask Application Controller & Route Handlers
+├── storage.py                  # SQLite Storage Layer for Sessions, Results & Violations
+├── questions.py                # Server-side Question Bank & Answer Key
 ├── utils.py                    # Core Computer Vision, MediaPipe, YOLO & Audio Engine
 ├── requirements.txt            # Python Dependencies
 ├── exam_system.db              # SQLite Database (Auto-generated on startup)
-├── result.json                 # Thread-safe Exam Results Store (Auto-generated)
-├── violation.json              # Thread-safe Violation Log (Auto-generated)
+├── tests/                      # Automated unittest Verification Suite
 ├── yolov8n.pt                  # YOLOv8 Neural Network Weights
 ├── .env.example                # Environment Variable Template
 ├── .gitignore                  # Git Ignore Rules
@@ -318,7 +320,7 @@ Final-Year-Major-Project/
 │
 └── static/                     # Static Web Assets
     ├── css/                    # Custom CSS Stylesheets
-    ├── js/                     # Client-side Logic (script.js, questions.js, VideoPlayer.js)
+    ├── js/                     # Client-side Logic (script.js, VideoPlayer.js, TrStudent.js, login.js)
     ├── img/                    # UI Graphics, Badges & Icons
     ├── Profiles/               # Stored Facial Baseline Snapshots (Auto-created)
     ├── OutputVideos/           # Stored Violation MP4 Video Evidence (Auto-created)
@@ -334,9 +336,9 @@ Final-Year-Major-Project/
 1. **Install Python 3.10 (64-bit):**
    - 📥 **Direct Download Link:** [Python 3.10.11 for Windows (64-bit Official Installer)](https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe)
    - ⚠️ **CRITICAL INSTALLER STEP:** During installation, make sure to check the box at the bottom that says **`"Add Python 3.10 to PATH"`** before clicking *Install Now*!
-   - *(Why Python 3.10? It guarantees pre-compiled binary `.whl` packages for `pyaudio` and `dlib` without needing Visual Studio C++ build tools).*
+   - *(Why Python 3.10? It guarantees pre-compiled binary `.whl` packages for `pyaudio`, `mediapipe`, and `dlib-bin` — no Visual Studio C++ build tools required.)*
 2. **Hardware:** Standard webcam and built-in or external microphone.
-3. **Operating System:** Windows 10 / 11 (also supports macOS & Linux).
+3. **Operating System:** Windows 10 / 11 recommended. The Flask app and facial/audio sensors run on Linux/macOS, but active-window screen monitoring and the global keyboard hook are Windows-centric and are automatically disabled with a warning on unsupported platforms. Webcam/microphone/window monitoring are unavailable inside Docker.
 
 ---
 
@@ -347,7 +349,9 @@ You do not need to manually configure environments or run complex pip commands:
 - 💻 **Windows (PowerShell):** Run `.\run.ps1`
 - 🍎 **Linux / macOS:** Run `chmod +x run.sh && ./run.sh`
 
-*The automated launcher will verify Python 3.10, create the `venv` virtual environment, install all pre-built dependencies from `requirements.txt`, start the AI proctoring server, and automatically pop up **`http://localhost:5000`** in your default web browser.*
+*The automated launcher will verify Python 3.10, create the `venv` virtual environment, install pinned dependencies from `requirements.txt` (failing loudly if installation or import verification fails), start the AI proctoring server, and open **`http://localhost:5000`** in your default web browser.*
+
+> **Security:** Set a long random `SECRET_KEY` in `.env` (copy `.env.example` to `.env`) before any real deployment. If unset, an ephemeral key is generated at startup, which invalidates sessions on restart.
 
 ---
 
@@ -373,9 +377,13 @@ source venv/bin/activate
 ### Step 3: Install Required Dependencies
 ```bash
 pip install -r requirements.txt
+# face-recognition is installed separately: its `dlib` dependency has no
+# Windows wheels, but the prebuilt `dlib-bin` package (pulled by requirements.txt)
+# already provides the dlib module.
+pip install --no-deps face-recognition==1.3.0
 ```
 
-> **Note for Windows Users:** If your environment lacks C++ build tools for `pyaudio` or `dlib`, precompiled wheels are available via `pip install pipwin && pipwin install pyaudio`. The codebase also includes safe fallbacks that ensure the server runs smoothly even if physical audio hardware is temporarily unavailable.
+> **Windows notes:** `requirements.txt` pins `mediapipe==0.10.21` (the last release that ships the legacy `mp.solutions` face-mesh/detection API used by this codebase) and `dlib-bin` (prebuilt dlib — no Visual Studio C++ build tools required). `pyaudio` installs from a prebuilt cp310 wheel. The codebase also includes safe fallbacks so the server runs even if a sensor is temporarily unavailable.
 
 ### Step 4: Run the Application
 ```bash
@@ -399,7 +407,10 @@ The database automatically seeds the following test accounts on first launch:
 | Portal Role | Email / Identifier | Password | Access Capabilities |
 | :--- | :--- | :--- | :--- |
 | **Student** | `student@test.com` *(or `Student`)* | `123456` | Rules, Face registration, Compatibility check, Live proctored quiz, Result review |
+| **Demo Student** | `student2@test.com` *(or `Demo Student`)* | `123456` | Fresh exam candidate — full live proctoring demo + seeded Pass certificate |
 | **Administrator** | `admin@test.com` *(or `Admin`)* | `admin123` | Student CRUD, Exam result directory, Detailed audit trail, Video/Audio evidence playback |
+
+> **Seeded demo data:** the database ships with one **Fail(Cheating)** result (5 video evidences in the admin audit trail) and one **Pass** certificate, so both result pages are demo-ready on first launch.
 
 ---
 
@@ -408,8 +419,9 @@ The database automatically seeds the following test accounts on first launch:
 | HTTP Method | Route Endpoint | Target Role | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Public | Main login portal |
-| `POST` | `/login` | Public | Dual-authentication (Email or Username) |
-| `GET` | `/logout` | Authenticated | Clears user session |
+| `POST` | `/login` | Public | Dual-authentication (Email or Username); CSRF protected, rate-limited after 5 failures |
+| `GET` | `/health` | Public | JSON health check: database status, active proctoring state, and available sensor flags |
+| `GET` | `/logout` | Authenticated | Clears user session and stops active proctoring |
 | `GET` | `/rules` | Student | Displays proctoring rules and environment setup |
 | `GET` | `/faceInput` | Student | Real-time video preview for face baseline snapshot |
 | `GET` | `/video_capture` | Student | MJPEG video streaming endpoint with face bounding box |
@@ -417,16 +429,23 @@ The database automatically seeds the following test accounts on first launch:
 | `GET` | `/confirmFaceInput` | Student | Candidate confirms captured reference image |
 | `GET`, `POST`| `/systemCheck` | Student | Tests browser camera and microphone permissions |
 | `GET` | `/exam` | Student | Main proctored exam interface; activates AI worker threads |
-| `POST` | `/exam` | Student | Submits quiz answers, evaluates trust score, halts AI threads |
-| `GET` | `/showResultPass/<status>` | Student | Renders passing result certificate |
-| `GET` | `/showResultFail/<status>` | Student | Renders failing or violation penalty report |
+| `POST` | `/exam/start` | Student | Starts or resumes the active exam session |
+| `POST` | `/exam/submit` | Student | Submits quiz answers, grades server-side, halts AI threads |
+| `GET` | `/showResultPass/<result_id>` | Student | Renders passing result certificate |
+| `GET` | `/showResultFail/<result_id>` | Student | Renders failing or violation penalty report |
 | `GET` | `/adminStudents` | Admin | Student management dashboard |
 | `POST` | `/insertStudent` | Admin | Registers a new student candidate |
 | `POST` | `/updateStudent` | Admin | Updates existing candidate record |
-| `GET` | `/deleteStudent/<id>` | Admin | Removes candidate from database |
+| `POST` | `/deleteStudent/<id>` | Admin | Removes candidate, results, violations and evidence files |
 | `GET` | `/adminResults` | Admin | Examination results list and status overview |
 | `GET` | `/adminResultDetails/<id>`| Admin | Detailed violation breakdown for a specific candidate |
 | `GET` | `/adminResultDetailsVideo/<info>` | Admin | Plays recorded `.mp4` video or `.wav` audio evidence |
+
+## 🔐 Security Hardening Notes
+- Passwords are hashed with Werkzeug (`scrypt`/`pbkdf2`). New or updated passwords must be at least 8 characters with upper/lower case letters and a digit; change seeded demo passwords before deployment.
+- Login attempts are rate-limited per client/username (5 failures trigger a 60-second lockout).
+- All state-changing routes require CSRF tokens; responses include `nosniff`, `SAMEORIGIN`, `same-origin` referrer policy, and `no-store` cache headers for authenticated pages.
+- Use `/health` to inspect whether the current environment has mediapipe, face_recognition, audio, screen-capture, keyboard, and YOLO weights available.
 
 ---
 

@@ -69,6 +69,13 @@
 
 		<!-- MAIN -->
 		<main>
+			{% with messages = get_flashed_messages() %}
+				{% if messages %}
+				<div style="padding: 10px 20px; margin: 10px 0; background: #ffdddd; color: #d8000c; border: 1px solid #d8000c; border-radius: 6px; font-size: 14px;">
+				{% for message in messages %}<strong>Notice:</strong> {{ message }}<br>{% endfor %}
+				</div>
+				{% endif %}
+			{% endwith %}
 			<div class="head-title">
 				<div class="left">
 					<h1>Dashboard</h1>
@@ -115,9 +122,12 @@
 									<a href="#" data-bs-toggle="modal" data-bs-target="#modaledit{{row.0}}" data-toggle="modal" data-target="#modaledit{{row.0}}">
 										<i class='bx bxs-edit' style="color: #5f9ea0; font-size: 20px; margin-right: 8px;"></i>
 									</a>
-									<a href="/deleteStudent/{{ row.0 }}" onclick="return confirm('Are You Sure You Want To Delete?')">
-										<i class='bx bxs-message-square-x' style="color: #aa2e49; font-size: 20px;"></i>
-									</a>
+									<form action="{{ url_for('deleteStudent', stdId=row.0) }}" method="POST" style="display:inline;" onsubmit="return confirm('Are You Sure You Want To Delete?')">
+										<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+										<button type="submit" style="background:none;border:none;padding:0;cursor:pointer;">
+											<i class='bx bxs-message-square-x' style="color: #aa2e49; font-size: 20px;"></i>
+										</button>
+									</form>
 								</td>
 							</tr>
 							{% endfor %}
@@ -141,20 +151,21 @@
 			 </div>
 			 <div class="modal-body">
 				<form action="{{url_for('updateStudent')}}" method="POST">
-				   <div class="form-group">
+					  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+				   <div class="mb-3">
 					  <label>Name:</label>
 					  <input type="hidden" name="id" value="{{row.0}}">
 					  <input type="text" class="form-control" name="name" value="{{row.1}}" required>
 				   </div>
-				   <div class="form-group">
+				   <div class="mb-3">
 					  <label>Email:</label>
 					  <input type="email" class="form-control" name="email" value="{{row.2}}" required>
 				   </div>
-				   <div class="form-group">
+				   <div class="mb-3">
 					  <label>Password:</label>
-					  <input type="password" class="form-control" name="password" value="{{row.3}}" required>
+					  <input type="password" class="form-control" name="password" value="" placeholder="Leave blank to keep current password">
 				   </div>
-				   <div class="form-group">
+				   <div class="mb-3">
 					  <button class="btn" style="background : #5f9ea0; color: #fff;" type="submit">Update</button>
 				   </div>
 				</form>
@@ -176,19 +187,20 @@
 			 </div>
 			 <div class="modal-body">
 				<form action="{{ url_for('insertStudent') }}" method="POST">
-				   <div class="form-group">
+				   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+				   <div class="mb-3">
 					  <label>Name:</label>
 					  <input type="text" class="form-control" name="username" required>
 				   </div>
-					<div class="form-group">
+					<div class="mb-3">
 					  <label>Email:</label>
 					  <input type="email" class="form-control" name="email" required>
 				   </div>
-					<div class="form-group">
+					<div class="mb-3">
 					  <label>Password:</label>
 					  <input type="password" class="form-control" name="password" required>
 				   </div>
-				   <div class="form-group" >
+				   <div class="mb-3" >
 					  <button class="btn" style="background:#5f9ea0; color: #fff;" type="submit">Add</button>
 				   </div>
 				</form>
