@@ -286,6 +286,7 @@ Final-Year-Major-Project/
 ├── run.bat                     # 1-Click Automated Launcher for Windows
 ├── run.ps1                     # 1-Click Automated Launcher for PowerShell
 ├── run.sh                      # 1-Click Automated Launcher for Linux/macOS
+├── setup_friend.bat            # Beginner-proof launcher (preflight + install + seed + start)
 ├── app.py                      # Flask Application Controller & Route Handlers
 ├── storage.py                  # SQLite Storage Layer for Sessions, Results & Violations
 ├── questions.py                # Server-side Question Bank & Answer Key
@@ -353,6 +354,17 @@ You do not need to manually configure environments or run complex pip commands:
 *The automated launcher will verify Python 3.10, create the `venv` virtual environment, install pinned dependencies from `requirements.txt` (failing loudly if installation or import verification fails), start the AI proctoring server, and open **`http://localhost:5000`** in your default web browser.*
 
 > **First-time after cloning:** login accounts are created automatically on first launch, but the demo results/evidence (Fail(Cheating) + 5 videos, Pass certificate) need one extra command. Stop the server once (`Ctrl+C`), run `venv\Scripts\python seed_demo.py`, then start `run.bat` again. Skip this if you don't need the pre-built demo records.
+
+### 🧑‍💻 Zero-experience setup (`setup_friend.bat`)
+For anyone who has never used Python — **one file does everything** (checks Python 3.10, installs packages, seeds demo data, starts the server):
+
+1. Install [Python 3.10 (64-bit)](https://www.python.org/downloads/release/python-31011/) and tick **☑ Add python.exe to PATH**
+2. Download this repo as **ZIP** (GitHub → green **Code** → **Download ZIP**) and **Extract All**
+3. Open the extracted folder and **double-click `setup_friend.bat`**
+4. Wait (first run downloads packages for 10–20 minutes — do not close the window)
+5. Browser opens at `http://localhost:5000` — log in with the credentials below
+
+Safe to re-run any time. If a red **[ERROR]** appears, the window itself says what to do; the full technical trail is written to `setup_log.txt`. Advanced users can keep using `run.bat` / `run.ps1` / `run.sh` instead.
 
 > **Security:** Set a long random `SECRET_KEY` in `.env` (copy `.env.example` to `.env`) before any real deployment. If unset, an ephemeral key is generated at startup, which invalidates sessions on restart.
 

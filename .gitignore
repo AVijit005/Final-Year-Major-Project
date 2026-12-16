@@ -33,5 +33,6 @@ static/Profiles/*.png
 .DS_Store
 Thumbs.db
 .tmp_evidence/
+setup_log.txt
 result.json
 violation.json
