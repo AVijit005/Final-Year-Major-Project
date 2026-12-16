@@ -17,12 +17,16 @@ env/
 *.wav
 static/OutputVideos/*.mp4
 !static/OutputVideos/.gitkeep
+# Ship the 5 seeded demo evidences (referenced by seed_demo.py)
+!static/OutputVideos/MTOPViolation*.mp4
 static/OutputAudios/*.wav
 !static/OutputAudios/.gitkeep
 static/Profiles/*.jpg
 static/Profiles/*.jpeg
 static/Profiles/*.png
 !static/Profiles/.gitkeep
+# Ship the 2 seeded demo profile photos
+!static/Profiles/*Profile.jpg
 
 # Temporary files
 *.tmp

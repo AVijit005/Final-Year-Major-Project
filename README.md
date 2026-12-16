@@ -290,6 +290,7 @@ Final-Year-Major-Project/
 ├── storage.py                  # SQLite Storage Layer for Sessions, Results & Violations
 ├── questions.py                # Server-side Question Bank & Answer Key
 ├── utils.py                    # Core Computer Vision, MediaPipe, YOLO & Audio Engine
+├── seed_demo.py                # Idempotent demo-data seeder (results, evidences, unlocks)
 ├── requirements.txt            # Python Dependencies
 ├── exam_system.db              # SQLite Database (Auto-generated on startup)
 ├── tests/                      # Automated unittest Verification Suite
@@ -351,6 +352,8 @@ You do not need to manually configure environments or run complex pip commands:
 
 *The automated launcher will verify Python 3.10, create the `venv` virtual environment, install pinned dependencies from `requirements.txt` (failing loudly if installation or import verification fails), start the AI proctoring server, and open **`http://localhost:5000`** in your default web browser.*
 
+> **First-time after cloning:** login accounts are created automatically on first launch, but the demo results/evidence (Fail(Cheating) + 5 videos, Pass certificate) need one extra command. Stop the server once (`Ctrl+C`), run `venv\Scripts\python seed_demo.py`, then start `run.bat` again. Skip this if you don't need the pre-built demo records.
+
 > **Security:** Set a long random `SECRET_KEY` in `.env` (copy `.env.example` to `.env`) before any real deployment. If unset, an ephemeral key is generated at startup, which invalidates sessions on restart.
 
 ---
@@ -385,14 +388,20 @@ pip install --no-deps face-recognition==1.3.0
 
 > **Windows notes:** `requirements.txt` pins `mediapipe==0.10.21` (the last release that ships the legacy `mp.solutions` face-mesh/detection API used by this codebase) and `dlib-bin` (prebuilt dlib — no Visual Studio C++ build tools required). `pyaudio` installs from a prebuilt cp310 wheel. The codebase also includes safe fallbacks so the server runs even if a sensor is temporarily unavailable.
 
-### Step 4: Run the Application
+### Step 4: Seed Demo Data (recommended)
+```bash
+python seed_demo.py
+```
+Creates the presentation-ready records: one **Fail(Cheating)** result with 5 linked video evidences, one **Pass** certificate, and unlocks all student accounts for a live retake. **Idempotent** — safe to run any number of times. Skip this step if you only need empty results and want to generate everything by taking a real exam.
+
+### Step 5: Run the Application
 ```bash
 python app.py
 ```
 
 *The terminal will confirm that the SQLite database and all required storage directories have initialized.*
 
-### Step 5: Access the Web Portal
+### Step 6: Access the Web Portal
 Open your web browser (Google Chrome or Microsoft Edge recommended) and navigate to:
 ```
 http://localhost:5000
@@ -410,7 +419,7 @@ The database automatically seeds the following test accounts on first launch:
 | **Demo Student** | `student2@test.com` *(or `Demo Student`)* | `123456` | Fresh exam candidate — full live proctoring demo + seeded Pass certificate |
 | **Administrator** | `admin@test.com` *(or `Admin`)* | `admin123` | Student CRUD, Exam result directory, Detailed audit trail, Video/Audio evidence playback |
 
-> **Seeded demo data:** the database ships with one **Fail(Cheating)** result (5 video evidences in the admin audit trail) and one **Pass** certificate, so both result pages are demo-ready on first launch.
+> **Seeded demo data:** run `python seed_demo.py` once after cloning (idempotent) to get one **Fail(Cheating)** result with 5 video evidences in the admin audit trail and one **Pass** certificate, so both result pages are demo-ready. Login accounts themselves are created automatically on first launch. The 5 evidence MP4s and 2 profile photos ship with the repository.
 
 ---
 
